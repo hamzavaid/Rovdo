@@ -58,7 +58,7 @@ export function createCareerService(
     const inferred = inferCollectionScope(profile);
     if (!store.collectionScope() && inferred) store.saveCollectionScope(inferred);
     const saved = store.savedIds();
-    const sources = store.sources().filter((s) => s.config.collection !== 'global');
+    const sources = store.sources({ collection: 'saved' });
 
     const config = store
       .rankings()
@@ -273,10 +273,8 @@ export function createCareerService(
         }
         if (cmd.op === 'controlDiscovery') await global.control(cmd.id, cmd.action);
         if (cmd.op === 'pollCompany') {
-          const source = store
-            .sources()
-            .find((s) => s.config.id === cmd.id && s.config.collection !== 'global');
-          if (!source) throw new Error('SOURCE_NOT_FOUND');
+          const source = store.source(cmd.id);
+          if (!source || source.config.collection === 'global') throw new Error('SOURCE_NOT_FOUND');
           if (source.config.enabled) void engine.poll(cmd.id).catch(() => {});
         }
         if (cmd.op === 'saveSource') {

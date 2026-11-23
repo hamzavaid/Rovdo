@@ -68,6 +68,18 @@ Remove-Item Env:ROVDO_PERFORMANCE
 
 On macOS/Linux, prefix the test command with `ROVDO_PERFORMANCE=1`. Ignored `artifacts/candidate-performance.json` and `artifacts/sqlite-performance.json` record wall/CPU time, RSS, heap deltas, event-loop delay and cancellation. The monitor is primed before batch preparation. Cold extraction/JIT, GC and host contention affect results; negative heap deltas do not prove leak freedom. Runtime diagnostics exclude network/UI time and establish no SLA. Historical numeric runs and delivery file manifests are preserved privately with their original provenance.
 
+For the Jobs refresh workload, set `ROVDO_JOBS_BENCHMARK` to a report label such as
+`baseline`, then run `npm test -- scripts/jobs-performance.test.ts`. After a build, run
+`npm run test:e2e -- tests/e2e/jobs-scroll-performance.spec.ts` with the same variable.
+Unset it afterward. These opt-in offline workloads use 9,907 synthetic collected sources
+and 240 cached jobs; reports go to ignored `artifacts/jobs-performance/`. The service
+workload includes one warmup and five samples per view type. The Electron workload
+records three IPC samples per Jobs page while scrolling, plus renderer task duration.
+Saved Jobs uses its saved-only query and verifies the 30 saved results; Find Jobs
+verifies all 240 results. Summary pages verify that job cards are omitted.
+Run baseline and candidate serially under comparable host conditions. IPC timing is
+not a scrolling frame-rate measurement or certification of live collection performance.
+
 ## Quality gates and limitations
 
 `npm run check` runs pinned source formatting, lint, strict typecheck, unit/integration tests, production builds and Electron E2Es. `npm audit --audit-level=high` is separate. `npm run benchmark:matching` generates the ignored report; `node scripts/quality-summary.ts` validates and reports aggregate synthetic metrics. Missing/invalid benchmark data fails reporting; no applicant/source content should be uploaded by the reporter. Never recapture the frozen baseline to accommodate a regression.

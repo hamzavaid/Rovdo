@@ -176,6 +176,10 @@ export class CareerStore {
       WHERE json_extract(config,'$.enabled')=1
       AND coalesce(json_extract(config,'$.collection'),'saved')='saved'
       AND json_extract(state,'$.lastSuccessAt') IS NOT NULL`);
+    this.db.exec(`CREATE INDEX IF NOT EXISTS job_source_collection ON job_source(
+      coalesce(json_extract(config,'$.collection'),'saved'),id);
+      CREATE INDEX IF NOT EXISTS job_source_board ON job_source(
+      json_extract(config,'$.ats'),json_extract(config,'$.tenant'),json_extract(config,'$.region'))`);
     // An interrupted page keeps its cursor and completed rows; no disappearance
     // decision is made until a complete authoritative snapshot succeeds.
     for (const source of this.sources())
@@ -342,7 +346,7 @@ export class CareerStore {
   }
   deleteSource(id: string): void {
     this.searchRevision++;
-    const source = this.sources().find((s) => s.config.id === id);
+    const source = this.source(id);
     if (!source) throw new Error('SOURCE_NOT_FOUND');
     this.transaction(() => {
       this.setting(this.sourceRemovalKey(source.config), 'true');
@@ -354,15 +358,15 @@ export class CareerStore {
   saveSource(input: unknown): void {
     this.searchRevision++;
     const config = SourceConfigSchema.parse(input);
-    const old = this.sources().find((s) => s.config.id === config.id);
+    const old = this.source(config.id);
     if (
-      this.sources().some(
-        (s) =>
-          s.config.id !== config.id &&
-          s.config.ats === config.ats &&
-          s.config.tenant === config.tenant &&
-          s.config.region === config.region,
-      )
+      this.db
+        .prepare(
+          `SELECT 1 FROM job_source WHERE json_extract(config,'$.ats')=?
+        AND json_extract(config,'$.tenant')=? AND json_extract(config,'$.region')=?
+        AND id<>? LIMIT 1`,
+        )
+        .get(config.ats, config.tenant, config.region, config.id)
     )
       throw new Error('DUPLICATE_SOURCE');
     if (
@@ -387,10 +391,34 @@ export class CareerStore {
       this.db.prepare('DELETE FROM career_setting WHERE key=?').run(this.sourceRemovalKey(config));
     });
   }
-  sources(): SourceView[] {
+  source(id: string): SourceView | null {
+    const row = this.db.prepare('SELECT config,state FROM job_source WHERE id=?').get(id);
+    return row
+      ? {
+          config: SourceConfigSchema.parse(JSON.parse(String(row.config))),
+          state: SourceStateSchema.parse(JSON.parse(String(row.state))),
+        }
+      : null;
+  }
+  /** Filter before parsing: collected boards must not stall saved-source views or polling. */
+  sources(filter: { collection?: 'saved' | 'global'; enabled?: boolean } = {}): SourceView[] {
+    const clauses: string[] = [];
+    const values: (string | number)[] = [];
+    if (filter.collection !== undefined) {
+      clauses.push("coalesce(json_extract(config,'$.collection'),'saved')=?");
+      values.push(filter.collection);
+    }
+    if (filter.enabled !== undefined) {
+      clauses.push("json_extract(config,'$.enabled')=?");
+      values.push(Number(filter.enabled));
+    }
     return this.db
-      .prepare('SELECT config,state FROM job_source ORDER BY id')
-      .all()
+      .prepare(
+        'SELECT config,state FROM job_source' +
+          (clauses.length ? ' WHERE ' + clauses.join(' AND ') : '') +
+          ' ORDER BY id',
+      )
+      .all(...values)
       .map((r) => ({
         config: SourceConfigSchema.parse(JSON.parse(String(r.config))),
         state: SourceStateSchema.parse(JSON.parse(String(r.state))),
@@ -768,7 +796,7 @@ export class CareerStore {
     allowed: () => boolean = () => true,
     canMarkMissing?: (job: Job) => boolean,
   ): Promise<void> {
-    const before = this.sources().find((s) => s.config.id === source.id)?.state ?? initialState();
+    const before = this.source(source.id)?.state ?? initialState();
     for (let offset = 0; offset < jobs.length; offset += 8) {
       await yieldTurn();
       signal?.throwIfAborted();

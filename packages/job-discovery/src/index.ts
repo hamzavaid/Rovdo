@@ -52,8 +52,7 @@ export class DiscoveryEngine {
         // Serialize each origin while polling a bounded number of independent origins concurrently.
         const groups = new Map<string, string[]>();
         for (const s of this.store
-          .sources()
-          .filter((s) => s.config.enabled)
+          .sources({ enabled: true })
           .sort(
             (a, b) =>
               b.config.priority - a.config.priority || a.config.id.localeCompare(b.config.id),
@@ -101,7 +100,7 @@ export class DiscoveryEngine {
     return work;
   }
   private async pollSource(id: string): Promise<void> {
-    const source = this.store.sources().find((s) => s.config.id === id);
+    const source = this.store.source(id);
     let scope = this.store.collectionScope();
     const inferred = inferCollectionScope(this.store.profile());
     if (!scope && inferred) scope = this.store.saveCollectionScope(inferred);
@@ -163,7 +162,7 @@ export class DiscoveryEngine {
       if (
         signal.aborted ||
         !this.store.directoryAllowed(config, this.now()) ||
-        !this.store.sources().find((s) => s.config.id === id)?.config.enabled
+        !this.store.source(id)?.config.enabled
       )
         throw new Error('SOURCE_REVOKED');
       state.requests++;
@@ -190,7 +189,7 @@ export class DiscoveryEngine {
         state.responseStatus = page.status;
         if (page.status === 304 && state.lastSuccessAt === null)
           throw new SourceError(304, 0, 'CACHE_MISS');
-        if (!this.store.sources().find((s) => s.config.id === id)?.config.enabled) return; // Revoked during fetch: no writes.
+        if (!this.store.source(id)?.config.enabled) return; // Revoked during fetch: no writes.
         this.store.quarantine(id, page.quarantine ?? [], this.now());
         state.returned += page.returned;
         state.rejected += page.quarantine?.length ?? 0;
@@ -229,7 +228,7 @@ export class DiscoveryEngine {
             signal,
             () =>
               this.store.collectionScope()?.revision === scope.revision &&
-              this.store.sources().some((s) => s.config.id === id && s.config.enabled),
+              this.store.source(id)?.config.enabled === true,
             (job) => collectionDecision(job, scope.scope).include,
           );
         } catch (error) {
@@ -269,7 +268,7 @@ export class DiscoveryEngine {
       }
       throw new Error('PAGE_BUDGET_EXCEEDED');
     } catch (error) {
-      if (!this.store.sources().find((s) => s.config.id === id)?.config.enabled) return;
+      if (!this.store.source(id)?.config.enabled) return;
       state.status = this.stopping ? 'INTERRUPTED' : 'FAILED_SOURCE';
       state.failures++;
       if (error instanceof SourceError) {

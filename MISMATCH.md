@@ -95,6 +95,49 @@ results; live protocol checks establish only dated feasibility, not ongoing boar
 availability or other-platform certification. The coverage matrix, source decision,
 contract review and detailed command evidence remain in private local documentation.
 
+## Jobs refresh performance (2026-11-15)
+
+Jobs refreshes parsed every collected global source before discarding them. The same
+full-registry reads also occurred during source updates and polling revocation checks.
+Filtered SQLite reads and indexed point lookups now preserve source validation, saved
+feed behavior and current revocation checks without that repeated work. No stored rows
+or IPC schemas changed; added indexes are non-unique and additive.
+
+On Windows with Node 24.11.1 and an Intel i5-6600K, an offline fixture with 9,907 collected
+sources and 240 jobs reduced service refreshes from 1.6–2.2 seconds to 43–164 ms across
+five measured samples per view type after warmup. Historical compiled Electron calls
+using a fixed unfiltered query across all five Jobs pages while scrolling took 45–193 ms
+versus 1.3–3.5 seconds before (three samples per page). Payload sizes and result counts
+were preserved. These measurements identify a main-process refresh bottleneck;
+they do not establish live collection frame
+rates, other-platform performance, or completion of deferred worker/progress tickets.
+
+At the November 15 checkpoint, the new regression checks, compiled scrolling benchmark,
+formatting, lint, build and high-severity audit passed. The full unit suite had 640 passes,
+16 existing deferred dispatcher/progress failures and eight skips; Electron had 22 passes,
+the existing initial cached-card responsiveness failure and one opt-in skip. Type checking
+still failed on the deferred `DiscoveryProgressSchema` import. The loaded responsiveness
+test failed before reaching its active-collection assertions; those budgets remain unverified.
+
+The November 22 independent review found no actionable storage or polling regression.
+It did find that the Electron benchmark used the unfiltered query on Saved Jobs.
+A new count assertion reproduced the mismatch before correction. The benchmark now
+uses the saved-only query and checks its 30 results, ten-card page and saved membership;
+summary pages check that cards are omitted. The corrected benchmark passed, with Saved
+Jobs IPC samples of 60–67 ms. The repeated service benchmark passed at 36–194 ms across
+summary/results samples. No corrected-query baseline comparison is claimed; the older
+Electron numbers above describe the historical fixed-query workload.
+
+The final November 22 review run passed all three new source-access/refresh regression
+tests; an independent storage review passed 12 compatibility/integrity tests. Formatting,
+lint, build and the high-severity audit gate exited 0 (nine moderate advisories).
+`npm run check` exited 2 solely at the deferred #7 progress-schema import. The complete
+unit suite exited 1 with 653 passed, 18 failed and eight skipped: 16 deferred #5/#7
+dispatcher/progress failures and two legacy saved-source fixtures affected by the fixed
+November 17 permission expiry. The earlier Search All timeout did not reproduce.
+No permission dates, existing assertions or deadlines were weakened. These results do
+not establish a green repository-wide gate or hosted CI run.
+
 ## MM-001: Conflicting Jobs navigation, ranking and pagination instructions
 
 - Status: Resolved
