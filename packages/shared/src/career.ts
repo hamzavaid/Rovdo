@@ -260,7 +260,7 @@ export const JobSchema = z.strictObject({
   salary: CompensationSchema.nullable(),
   contentSha256: z.string().regex(/^[a-f0-9]{64}$/),
   rawSha256: z.string().regex(/^[a-f0-9]{64}$/),
-  parserVersion: z.literal('ats-v1'),
+  parserVersion: z.enum(['ats-v1', 'workable-v2']),
   duplicateGroup: z.string().nullable(),
   provenance: z.array(
     z.strictObject({

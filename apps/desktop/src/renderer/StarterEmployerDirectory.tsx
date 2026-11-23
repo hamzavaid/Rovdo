@@ -35,8 +35,8 @@ export function StarterEmployerDirectory({ initial }: { initial: Page | undefine
       <h2 id="starter-directory-title">Starter employers</h2>
       <p>
         Employer board candidates from the August 2026 LastRound AI directory, with retained
-        reviewed company metadata. This directory does not claim reference-list membership or
-        current job availability.
+        reviewed company metadata and a November 2026 Workable cohort. This directory does not claim
+        reference-list membership or current job availability.
       </p>
       <p>
         Directory inclusion, intended adapter, collection permission, and last successful live

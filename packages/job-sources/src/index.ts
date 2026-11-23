@@ -402,7 +402,7 @@ export class AtsAdapter implements JobSourceAdapter {
       const jobs = records.flatMap((raw, index) => this.normalizeRecord(raw, index, quarantine));
       if (records.length && !jobs.length && quarantine.length)
         throw new SourceError(200, 0, 'SCHEMA_DRIFT');
-      return { jobs, quarantine };
+      return { jobs: this.combineWorkableLocations(jobs), quarantine };
     } catch {
       throw new SourceError(200, 0, 'SCHEMA_DRIFT');
     }
@@ -440,7 +440,38 @@ export class AtsAdapter implements JobSourceAdapter {
     signal.throwIfAborted();
     if (records.length && !jobs.length && quarantine.length)
       throw new SourceError(200, 0, 'SCHEMA_DRIFT');
-    return { jobs, quarantine };
+    return { jobs: this.combineWorkableLocations(jobs), quarantine };
+  }
+  /** The widget repeats a shortcode for each location; never let the last row erase restrictions. */
+  private combineWorkableLocations(jobs: Job[]): Job[] {
+    if (this.source.ats !== 'workable') return jobs;
+    const groups = new Map<string, Job[]>();
+    for (const job of jobs) {
+      const group = groups.get(job.id) ?? [];
+      group.push(job);
+      groups.set(job.id, group);
+    }
+    return [...groups.values()].map((group) => {
+      if (group.length === 1) return group[0]!;
+      group.sort((a, b) => a.rawSha256.localeCompare(b.rawSha256));
+      const first = group[0]!;
+      const unique = (values: string[]) => [...new Set(values.filter(Boolean))].sort();
+      const location = unique(group.flatMap((job) => job.location.split('; '))).join('; ');
+      const combined = JobSchema.safeParse({
+        ...first,
+        location,
+        details: {
+          ...first.details!,
+          remoteJurisdiction: unique(group.flatMap((job) => job.details!.remoteJurisdiction)),
+        },
+        contentSha256: sha256(JSON.stringify(unique(group.map((job) => job.contentSha256)))),
+        rawSha256: sha256(JSON.stringify(unique(group.map((job) => job.rawSha256)))),
+        provenance: group.flatMap((job) => job.provenance),
+      });
+      // Oversized combined locations are drift, never a silently truncated eligibility boundary.
+      if (!combined.success) throw new SourceError(200, 0, 'SCHEMA_DRIFT');
+      return combined.data;
+    });
   }
   private normalizeRecord(raw: unknown, index: number, quarantine: Quarantine[]): Job[] {
     try {
@@ -556,13 +587,13 @@ export class AtsAdapter implements JobSourceAdapter {
         commitment = r.typeOfEmployment?.label ?? '';
       } else if (s.ats === 'workable') {
         const place = z.looseObject({
-          country: text.optional(),
+          country: text.nullish(),
           countryCode: z
             .string()
             .regex(/^[A-Z]{2}$/)
-            .optional(),
-          city: text.optional(),
-          region: text.optional(),
+            .nullish(),
+          city: text.nullish(),
+          region: text.nullish(),
           hidden: z.boolean().optional(),
         });
         const r = z
@@ -571,7 +602,7 @@ export class AtsAdapter implements JobSourceAdapter {
             title: text,
             url: text,
             description: text,
-            employment_type: text.optional(),
+            employment_type: text.nullish(),
             telecommuting: z.boolean().optional(),
             published_on: text.optional(),
             country: text.optional(),
@@ -788,7 +819,7 @@ export class AtsAdapter implements JobSourceAdapter {
             ]),
           ),
           rawSha256: hash,
-          parserVersion: 'ats-v1',
+          parserVersion: s.ats === 'workable' ? 'workable-v2' : 'ats-v1',
           duplicateGroup: null,
           details: {
             employmentType: /\bintern(?:ship)?\b/i.test(`${title} ${commitment}`)

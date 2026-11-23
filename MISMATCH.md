@@ -1,9 +1,56 @@
 # Implementation mismatches
 
 Verification status: Partial
-Last reviewed: 2026-11-15
+Last reviewed: 2026-11-22
 
 The scope and starter directory implementations have focused verification. The supplied directory replaces the reference-set union requirement for the current #3 task. This is not an exhaustive implementation or security audit. Historical delivery reports remain dated evidence.
+
+## Workable directory release for #4 (2026-11-22)
+
+The additive release installs 17 reviewed Workable employers alongside the unchanged
+supplied directory: 9,957 entries, 9,924 recognized boards and 33 retained gaps. The
+prior supplied manifest keeps its original release identity and immutable checkpoint.
+The dated public coverage matrix separates reference memberships, descriptive industry
+tags, recognized routes and observed live success; no exhaustive reference-set claim
+or Workday support is added.
+
+The November 22 Pacific / November 23 UTC review successfully read all 17 feeds using
+the existing bounded, DNS-pinned public reader and allowed robots paths. The adapter
+parsed 705 location rows into 391 distinct postings with zero quarantines. Valid nullable
+region and employment-type fields previously rejected postings. Repeated shortcode rows
+previously overwrote location restrictions; they now combine under one stable identity,
+with deterministic hashes and combined provenance. The additive `workable-v2` job parser
+version preserves persisted `ats-v1` records. Oversized combined restrictions fail closed.
+
+Five behavioral acceptance failures were observed before their fixes (four initial
+adapter/release failures and one nullable-employment failure). The focused release suite
+passed 17 tests, including upgrade from the exact previous release, opt-outs, user labels,
+restart, rollback to an older manifest, scoped inventory collection and malformed siblings.
+An isolated snapshot excluding unrelated uncommitted performance changes also passed all
+17 tests. The broader adapter/directory/scope regression passed 91 tests with three live
+checks skipped. No future-feature assertions or existing deadlines were changed.
+
+The compiled Windows Electron scenario passed automatic collection from a fresh installed
+directory, combined locations, exclusion of an incompatible posting, starter-directory
+visibility and restart persistence. It took seven minutes on the normal scheduler because
+the full inventory is traversed cooperatively before the later Workable family. This is
+documented startup behavior, not a claim of immediate collection or a throughput benchmark.
+
+`npm run check` still exits 2 at the deferred #7 `DiscoveryProgressSchema` import after
+formatting and lint pass. The full unit suite exits 1: 652 passed, 19 failed and eight
+skipped. Sixteen failures remain in deferred #5/#7 dispatcher/progress expectations. Three
+legacy career-service tests rely on seed permissions whose fixed refresh date expired
+November 17; two find no enabled saved source. The Search All case also times out;
+expiry triggers its refresh path, but the timeout cause was not separately isolated.
+Those tests do not freeze a clock or fully fixture that refresh.
+No permission expiry was extended and no assertion was weakened for this release.
+Build and the high-severity dependency audit pass; audit reports nine moderate advisories.
+The remaining Electron regression run passed 23 scenarios, skipped one opt-in benchmark
+and failed the existing cached-card assertion at `discovery-upgrade-responsiveness.spec.ts:136`
+(1,000 ms). Together with the separately run new release scenario, all 26 scenarios were
+exercised: 24 passed, one failed and one skipped, across two invocations. This is not a
+single uninterrupted green suite. Existing assertions and deadlines remain intact.
+These Windows results do not certify hosted CI, other platforms or future source availability.
 
 ## Workable adapter slice for #4 (2026-11-15)
 

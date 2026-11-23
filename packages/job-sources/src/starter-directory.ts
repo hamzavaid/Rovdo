@@ -4,6 +4,7 @@ import { setImmediate as yieldImmediate } from 'node:timers/promises';
 import { EMPLOYERS, feedFromUrl } from './directory';
 import { canonicalBoardUrl, StarterDirectoryManifestSchema } from '@rovdo/shared';
 import suppliedDirectory from '../data/Rovdo_Starter_Directory.json' with { type: 'json' };
+import workableDirectory from '../data/workable-2026-11-22.json' with { type: 'json' };
 import type { StarterDirectoryManifest, StarterEmployer } from '@rovdo/shared';
 export interface StarterDirectorySink {
   starterDirectoryState(release: string, hash: string): { after: string; complete: boolean };
@@ -161,25 +162,34 @@ const reviewedByBoard = new Map(
   ),
 );
 const retained = new Set<string>();
+export const SUPPLIED_STARTER_DIRECTORY: StarterDirectoryManifest =
+  StarterDirectoryManifestSchema.parse({
+    version: suppliedDirectory.version,
+    releasedAt: suppliedDirectory.releasedAt,
+    employers: [
+      ...suppliedDirectory.employers.map((entry) => {
+        const reviewed = reviewedByBoard.get(canonicalBoardUrl(entry.boards[0]!.url));
+        if (!reviewed) return entry;
+        retained.add(reviewed.id);
+        return {
+          ...entry,
+          id: reviewed.id,
+          name: reviewed.name,
+          aliases: [...new Set([...reviewed.aliases, ...entry.aliases])],
+          categories: [...reviewed.categories],
+          provenance: [...entry.provenance, ...reviewed.provenance],
+        };
+      }),
+      ...REVIEWED_STARTER_DIRECTORY.employers.filter((entry) => !retained.has(entry.id)),
+    ],
+  });
+
+/** Additive release: preserve the supplied manifest and its immutable installation checkpoint. */
+const workableRelease = StarterDirectoryManifestSchema.parse(workableDirectory);
 export const STARTER_DIRECTORY: StarterDirectoryManifest = StarterDirectoryManifestSchema.parse({
-  version: suppliedDirectory.version,
-  releasedAt: suppliedDirectory.releasedAt,
-  employers: [
-    ...suppliedDirectory.employers.map((entry) => {
-      const reviewed = reviewedByBoard.get(canonicalBoardUrl(entry.boards[0]!.url));
-      if (!reviewed) return entry;
-      retained.add(reviewed.id);
-      return {
-        ...entry,
-        id: reviewed.id,
-        name: reviewed.name,
-        aliases: [...new Set([...reviewed.aliases, ...entry.aliases])],
-        categories: [...reviewed.categories],
-        provenance: [...entry.provenance, ...reviewed.provenance],
-      };
-    }),
-    ...REVIEWED_STARTER_DIRECTORY.employers.filter((entry) => !retained.has(entry.id)),
-  ],
+  version: 1,
+  releasedAt: workableRelease.releasedAt,
+  employers: [...SUPPLIED_STARTER_DIRECTORY.employers, ...workableRelease.employers],
 });
 
 /** Prior release stays available; applying it cannot revoke identities from a newer release. */

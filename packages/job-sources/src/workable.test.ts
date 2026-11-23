@@ -149,3 +149,64 @@ it('fails closed on denied robots policy and does not read the feed', async () =
   await expect(adapter.fetchPage(state, signal())).rejects.toThrow('ROBOTS_BLOCKED');
   expect(urls).toEqual(['https://apply.workable.com/robots.txt']);
 });
+
+it('accepts country-only locations with nullable region metadata without granting worldwide remote work', () => {
+  const result = new AtsAdapter(source()).normalizeDetailed({
+    jobs: [
+      {
+        ...posting(),
+        city: '',
+        state: '',
+        locations: [
+          { country: 'United States', countryCode: 'US', city: '', region: null, hidden: false },
+        ],
+      },
+    ],
+  });
+  expect(result.quarantine).toEqual([]);
+  expect(result.jobs).toHaveLength(1);
+  expect(result.jobs[0]).toMatchObject({
+    location: 'United States',
+    details: { country: 'US', remoteJurisdiction: expect.arrayContaining(['US']) },
+  });
+  expect(result.jobs[0]!.details!.remoteJurisdiction).not.toContain('worldwide');
+});
+
+it('retains a posting when its optional employment type is null', () => {
+  const jobs = new AtsAdapter(source()).normalize({
+    jobs: [{ ...posting(), employment_type: null }],
+  });
+  expect(jobs).toHaveLength(1);
+  expect(jobs[0]!.details!.employmentType).toBe('unknown');
+});
+
+it('coalesces repeated shortcode location rows consistently in synchronous and cooperative collection', async () => {
+  const first = {
+    ...posting(),
+    city: '',
+    state: '',
+    locations: [
+      { country: 'United States', countryCode: 'US', city: '', region: '', hidden: false },
+    ],
+  };
+  const second = {
+    ...first,
+    country: 'Germany',
+    locations: [{ country: 'Germany', countryCode: 'DE', city: '', region: '', hidden: false }],
+  };
+  const payload = { jobs: [first, second, { ...second, url: 'https://evil.test/j/ABC123' }] };
+  const adapter = new AtsAdapter(source());
+  const sync = adapter.normalizeDetailed(payload);
+  const cooperative = await adapter.normalizeDetailedAsync(payload, signal());
+  for (const result of [sync, cooperative]) {
+    expect(result.jobs).toHaveLength(1);
+    expect(result.quarantine).toHaveLength(1);
+    expect(result.jobs[0]).toMatchObject({
+      id: 'workable:fixture:ABC123',
+      location: 'Germany; United States',
+      details: { remoteJurisdiction: expect.arrayContaining(['US', 'DE']) },
+    });
+  }
+  const reversed = adapter.normalize({ jobs: [second, first] });
+  expect(reversed[0]!.contentSha256).toBe(sync.jobs[0]!.contentSha256);
+});

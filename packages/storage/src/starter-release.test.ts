@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import supplied from '../../job-sources/data/Rovdo_Starter_Directory.json' with { type: 'json' };
 import {
-  STARTER_DIRECTORY,
+  SUPPLIED_STARTER_DIRECTORY as STARTER_DIRECTORY,
   REVIEWED_STARTER_DIRECTORY,
   installStarterDirectory,
 } from '@rovdo/job-sources';

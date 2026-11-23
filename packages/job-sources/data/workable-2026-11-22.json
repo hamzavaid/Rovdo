@@ -1,0 +1,550 @@
+{
+  "version": 1,
+  "releasedAt": "2026-11-22T00:00:00.000Z",
+  "employers": [
+    {
+      "id": "workable:huggingface",
+      "name": "Hugging Face",
+      "aliases": [],
+      "categories": ["software", "artificial-intelligence"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/huggingface"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:26:34.750Z",
+          "url": "https://apply.workable.com/huggingface"
+        },
+        {
+          "checkedAt": "2026-11-23T00:06:15.121Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/huggingface?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:06:15.121Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:learnworlds",
+      "name": "LearnWorlds",
+      "aliases": [],
+      "categories": ["education", "software"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/learnworlds"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:26:44.991Z",
+          "url": "https://apply.workable.com/learnworlds"
+        },
+        {
+          "checkedAt": "2026-11-23T00:06:25.880Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/learnworlds?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:06:25.880Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:supportyourapp",
+      "name": "SupportYourApp",
+      "aliases": [],
+      "categories": ["customer-service", "technology-services"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/supportyourapp"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:26:55.147Z",
+          "url": "https://apply.workable.com/supportyourapp"
+        },
+        {
+          "checkedAt": "2026-11-23T00:06:36.063Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/supportyourapp?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:06:36.063Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:first-focus",
+      "name": "First Focus",
+      "aliases": [],
+      "categories": ["technology-services"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/first-focus"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:27:05.425Z",
+          "url": "https://apply.workable.com/first-focus"
+        },
+        {
+          "checkedAt": "2026-11-23T00:06:47.115Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/first-focus?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:06:47.115Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:thinkwell",
+      "name": "ThinkWell",
+      "aliases": [],
+      "categories": ["healthcare", "consulting"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/thinkwell"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:27:15.569Z",
+          "url": "https://apply.workable.com/thinkwell"
+        },
+        {
+          "checkedAt": "2026-11-23T00:06:57.625Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/thinkwell?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:06:57.625Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:lyka",
+      "name": "Lyka",
+      "aliases": [],
+      "categories": ["pet-nutrition", "manufacturing"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/lyka"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:27:25.705Z",
+          "url": "https://apply.workable.com/lyka"
+        },
+        {
+          "checkedAt": "2026-11-23T00:07:07.909Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/lyka?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:07:07.909Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:airtree-ventures",
+      "name": "Airtree Ventures",
+      "aliases": [],
+      "categories": ["finance", "venture-capital"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/airtree-ventures"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:27:35.881Z",
+          "url": "https://apply.workable.com/airtree-ventures"
+        },
+        {
+          "checkedAt": "2026-11-23T00:07:18.213Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/airtree-ventures?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:07:18.213Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:gresb",
+      "name": "GRESB",
+      "aliases": [],
+      "categories": ["sustainability", "financial-data"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/gresb"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:27:46.018Z",
+          "url": "https://apply.workable.com/gresb"
+        },
+        {
+          "checkedAt": "2026-11-23T00:07:28.370Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/gresb?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:07:28.370Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:sigmausjobs",
+      "name": "SIGMA",
+      "aliases": [],
+      "categories": ["food", "manufacturing"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/sigmausjobs"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:27:56.167Z",
+          "url": "https://apply.workable.com/sigmausjobs"
+        },
+        {
+          "checkedAt": "2026-11-23T00:07:38.533Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/sigmausjobs?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:07:38.533Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:brc-group-inc",
+      "name": "BRC Group Inc.",
+      "aliases": [],
+      "categories": ["furniture", "manufacturing"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/brc-group-inc"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:28:06.307Z",
+          "url": "https://apply.workable.com/brc-group-inc"
+        },
+        {
+          "checkedAt": "2026-11-23T00:07:49.002Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/brc-group-inc?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:07:49.002Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:carfair",
+      "name": "Carfair",
+      "aliases": [],
+      "categories": ["manufacturing", "transportation"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/carfair"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:28:16.452Z",
+          "url": "https://apply.workable.com/carfair"
+        },
+        {
+          "checkedAt": "2026-11-23T00:07:59.266Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/carfair?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:07:59.266Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:ag-barr",
+      "name": "AG Barr",
+      "aliases": [],
+      "categories": ["beverages", "manufacturing"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/ag-barr"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:28:26.588Z",
+          "url": "https://apply.workable.com/ag-barr"
+        },
+        {
+          "checkedAt": "2026-11-23T00:08:09.457Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/ag-barr?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:08:09.457Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:energy-trust-of-oregon",
+      "name": "Energy Trust of Oregon",
+      "aliases": [],
+      "categories": ["energy", "nonprofit"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/energy-trust-of-oregon"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:28:36.732Z",
+          "url": "https://apply.workable.com/energy-trust-of-oregon"
+        },
+        {
+          "checkedAt": "2026-11-23T00:08:19.755Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/energy-trust-of-oregon?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:08:19.755Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:scout-clean-energy",
+      "name": "Scout Clean Energy",
+      "aliases": [],
+      "categories": ["energy"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/scout-clean-energy"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:28:46.882Z",
+          "url": "https://apply.workable.com/scout-clean-energy"
+        },
+        {
+          "checkedAt": "2026-11-23T00:08:30.010Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/scout-clean-energy?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:08:30.010Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:newenergynexus",
+      "name": "New Energy Nexus",
+      "aliases": [],
+      "categories": ["energy", "nonprofit"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/newenergynexus"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:28:57.050Z",
+          "url": "https://apply.workable.com/newenergynexus"
+        },
+        {
+          "checkedAt": "2026-11-23T00:08:40.526Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/newenergynexus?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:08:40.526Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:kepak",
+      "name": "Kepak Group",
+      "aliases": [],
+      "categories": ["food", "manufacturing"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/kepak"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:29:07.177Z",
+          "url": "https://apply.workable.com/kepak"
+        },
+        {
+          "checkedAt": "2026-11-23T00:08:50.867Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/kepak?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:08:50.867Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    },
+    {
+      "id": "workable:numo-hotelsand-resorts",
+      "name": "Numo Hotels & Resorts",
+      "aliases": [],
+      "categories": ["hospitality"],
+      "referenceSets": [
+        {
+          "id": "broader",
+          "edition": "2026-11"
+        }
+      ],
+      "boards": [
+        {
+          "adapter": "workable",
+          "url": "https://apply.workable.com/numo-hotelsand-resorts"
+        }
+      ],
+      "provenance": [
+        {
+          "checkedAt": "2026-11-23T00:29:17.320Z",
+          "url": "https://apply.workable.com/numo-hotelsand-resorts"
+        },
+        {
+          "checkedAt": "2026-11-23T00:09:01.457Z",
+          "url": "https://apply.workable.com/api/v1/widget/accounts/numo-hotelsand-resorts?details=true"
+        },
+        {
+          "checkedAt": "2026-11-23T00:09:01.457Z",
+          "url": "https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page"
+        }
+      ]
+    }
+  ]
+}
