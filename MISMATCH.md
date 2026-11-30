@@ -1,9 +1,37 @@
 # Implementation mismatches
 
 Verification status: Partial
-Last reviewed: 2026-11-22
+Last reviewed: 2026-11-29
 
 The scope and starter directory implementations have focused verification. The supplied directory replaces the reference-set union requirement for the current #3 task. This is not an exhaustive implementation or security audit. Historical delivery reports remain dated evidence.
+
+## Discovery dispatcher for #5 (2026-11-29)
+
+The dispatcher now refills free slots on task completion and shares three request slots,
+per-origin serialization, durable cooldowns and board leases across the collectors. One
+background request can run while foreground work is active. Archive requests have a
+15-second deadline. Retryable cursors and cooldowns survive restart, and Collection
+Health shows the next scheduled archive retry. The internal
+`ROVDO_DISCOVERY_DISPATCHER=v1` switch restores single-batch scheduling with the same
+task IDs, cursors and safety checks. [Ticket #5](https://github.com/hamzavaid/Rovdo/issues/5)
+
+The initial fixture run reproduced three dispatcher failures. Eighteen focused Windows
+fixture checks passed, covering early publication, shared origin and board leases,
+bounded background progress, pause/cancel/shutdown, and archive retry across SQLite
+restart. The broader `npm test` run reported 657 passed, 16 failed and eight skipped.
+The failures were 13 deferred #7 progress expectations, two expired saved-source
+fixtures, and a 1,000-job corpus timeout. An isolated snapshot of unchanged HEAD
+reproduced both expired-fixture failures and the corpus timeout.
+`npm run check` reaches type checking after formatting and lint, then exits on the
+deferred `DiscoveryProgressSchema` export. The high-severity audit gate passed and
+reported nine moderate advisories. [Ticket #7](https://github.com/hamzavaid/Rovdo/issues/7)
+
+The Windows build passed. The first full Electron run reported 22 passed, three
+failed and one opt-in skip. Automatic collection of bundled Workable jobs passed.
+The saved Workable registration and restart scenario passed on rerun. The final
+build passed both Global Discovery scenarios, including the earlier unsaved-employer
+timeout and collection during an archive outage. The cached-card deadline in
+`discovery-upgrade-responsiveness.spec.ts:136` remains open. [Ticket #6](https://github.com/hamzavaid/Rovdo/issues/6)
 
 ## Workable directory release for #4 (2026-11-22)
 

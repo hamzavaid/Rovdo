@@ -176,6 +176,7 @@ async function initialize(): Promise<void> {
   })
     .then(() => {
       directoryReady = true;
+      void careerService?.tick().catch(() => {});
     })
     .catch(() => {
       if (!directoryController.signal.aborted)
@@ -219,10 +220,12 @@ async function initialize(): Promise<void> {
       ownsWindow: !!mainWindow && event.sender === mainWindow.webContents,
     }),
   );
-  discoveryTimer = setInterval(() => {
-    void discovery?.pollAll().catch(() => {});
-  }, 60000);
-  void discovery.pollAll().catch(() => {});
+  if (process.env.ROVDO_OFFLINE_FIXTURES !== '1') {
+    discoveryTimer = setInterval(() => {
+      void discovery?.pollAll().catch(() => {});
+    }, 60000);
+    void discovery.pollAll().catch(() => {});
+  }
   ipcMain.handle(BROWSER_CHANNEL, (event, payload: unknown) =>
     browserService!.command(payload, {
       url: event.senderFrame?.url ?? '',

@@ -1,5 +1,9 @@
 import { it, expect, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { CareerStore } from '@rovdo/storage';
+import { CompanyDiscoveryScheduler } from './company-scheduler';
 import { GlobalDiscoveryEngine } from './global-engine';
 
 it('bounds unavailable archive retries, keeps independent feeds running and reports partial completion', async () => {
@@ -46,5 +50,61 @@ it('bounds unavailable archive retries, keeps independent feeds running and repo
     vi.useRealTimers();
     await engine.shutdown();
     store.close();
+  }
+});
+
+it('keeps a deferred archive cursor and honors Retry-After across automatic restart', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'rovdo-archive-retry-'));
+  const path = join(folder, 'career.sqlite');
+  let store = new CareerStore(path);
+  store.saveCollectionScope({ version: 1, countries: ['US'], origin: 'user' });
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const started = Date.now();
+  const retryAt = started + 7200000;
+  const transport = vi.fn(async () => ({
+    status: 503,
+    headers: { 'retry-after': '7200' },
+    body: Buffer.from('Unavailable'),
+  }));
+  let scheduler = new CompanyDiscoveryScheduler(store, { transport });
+  try {
+    const id = scheduler.engine.start({ sourceIds: ['wayback'], overrides: {} });
+    const original = store.global.ready(id, started).find((task) => task.sourceId === 'wayback')!;
+    await scheduler.tick();
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(store.global.run(id).status).toBe('running');
+    expect(store.global.coverage(id).find(({ sourceId }) => sourceId === 'wayback')).toMatchObject({
+      status: 'partial',
+      error: 'ARCHIVE_HOST_UNAVAILABLE',
+    });
+    expect(store.global.ready(id, retryAt - 1)).toEqual([]);
+    expect(
+      scheduler.engine.view().coverage.find(({ sourceId }) => sourceId === 'wayback'),
+    ).toMatchObject({ nextRefreshAt: retryAt });
+    expect(store.global.ready(id, retryAt).find(({ id }) => id === original.id)).toMatchObject({
+      payload: original.payload,
+      attempts: 1,
+      nextAt: retryAt,
+    });
+
+    await scheduler.shutdown();
+    store.close();
+    store = new CareerStore(path);
+    scheduler = new CompanyDiscoveryScheduler(store, { transport });
+    vi.setSystemTime(retryAt - 1);
+    await scheduler.tick();
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(store.global.run(id).status).toBe('running');
+    expect(
+      scheduler.engine.view().coverage.find(({ sourceId }) => sourceId === 'wayback'),
+    ).toMatchObject({ nextRefreshAt: retryAt });
+    vi.setSystemTime(retryAt);
+    await scheduler.tick();
+    expect(transport).toHaveBeenCalledTimes(2);
+  } finally {
+    await scheduler.shutdown();
+    store.close();
+    vi.useRealTimers();
+    rmSync(folder, { recursive: true, force: true });
   }
 });

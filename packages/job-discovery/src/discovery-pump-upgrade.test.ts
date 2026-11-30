@@ -1,4 +1,4 @@
-/** Upcoming discovery scheduling contracts. NOT RUN; fixtures never contact public services. */
+/** Discovery scheduling contracts. Fixtures use synthetic responses and controlled request timing. */
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { expect, it, vi } from 'vitest';
 import { CareerStore } from '@rovdo/storage';
@@ -189,6 +189,44 @@ it('serializes two boards on one origin while another origin continues', async (
   }
 });
 
+it('renews the bounded start budget on a later tick without waiting for slow I/O', async () => {
+  const store = new CareerStore(':memory:');
+  store.saveCollectionScope({ version: 1, countries: ['US'], origin: 'user' });
+  const fixture = heldTransport();
+  let fastStarts = 0;
+  const engine = new GlobalDiscoveryEngine(store, {
+    sleep: async () => {},
+    transport: async (url, options) => {
+      if (url.includes('api.lever.co')) return fixture.transport(url, options);
+      fastStarts++;
+      return response({ jobs: [] });
+    },
+  });
+  try {
+    const id = engine.start({ sourceIds: ['lever', 'greenhouse'], overrides: {} });
+    emptyQueue(store, id);
+    boardTask(store, id, 'lever', 'slow', 100);
+    for (let i = 0; i < 15; i++) boardTask(store, id, 'greenhouse', `quick-${i}`, 10);
+    const firstTick = engine.tick();
+    await drainUntil(() => fastStarts === 11);
+    expect(fastStarts).toBe(11);
+    const newRun = engine.start({ sourceIds: ['greenhouse'], overrides: {} });
+    emptyQueue(store, newRun);
+    boardTask(store, newRun, 'greenhouse', 'interactive', 50);
+    const laterTick = engine.tick();
+    await drainUntil(() => fastStarts === 16);
+    expect(fastStarts).toBe(16);
+    expect(fixture.pending.size).toBe(1);
+    await engine.control(id, 'cancel');
+    await Promise.all([firstTick, laterTick]);
+    expect(store.global.run(id).status).toBe('canceled');
+    expect(fixture.aborted).toBe(1);
+  } finally {
+    await engine.shutdown();
+    store.close();
+  }
+});
+
 it('shares same-origin serialization and reservations with the saved-company poller', async () => {
   let now = Date.parse('2026-11-11T12:00:00Z');
   const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
@@ -231,6 +269,8 @@ it('shares same-origin serialization and reservations with the saved-company pol
     expect(fixture.starts).toHaveLength(1);
     const first = fixture.starts[0]!;
     expect(store.originReady('https://api.lever.co')).toBe(now + 1000);
+    const savedBoard = 'lever:saved-first:global';
+    expect(store.global.claimBoard(savedBoard, 'competing-collector', now)).toBe(false);
     const id = global.start({ sourceIds: ['lever'], overrides: {} });
     emptyQueue(store, id);
     boardTask(store, id, 'lever', 'global-second', 10);
@@ -243,6 +283,8 @@ it('shares same-origin serialization and reservations with the saved-company pol
     expect(fixture.starts).toHaveLength(1);
     fixture.pending.get(first)!(response([]));
     await polling;
+    expect(store.global.claimBoard(savedBoard, 'competing-collector', now)).toBe(true);
+    store.global.releaseBoard('competing-collector');
     sleepers.splice(0).forEach((release) => release());
     await drainUntil(() => fixture.starts.length === 2);
     expect(fixture.starts[1]).toContain('/global-second?');

@@ -1,6 +1,7 @@
-/** Independent main-process scheduling. Archive work never competes with foreground acquisition. */
+/** Background company discovery with a bounded share of request capacity. */
 import type { CareerStore } from '@rovdo/storage';
 import { GlobalDiscoveryEngine } from './global-engine';
+import { inferCollectionScope } from './collection-scope';
 
 export class CompanyDiscoveryScheduler {
   readonly engine: GlobalDiscoveryEngine;
@@ -33,25 +34,26 @@ export class CompanyDiscoveryScheduler {
     return id;
   }
   async tick() {
-    if (
-      this.active ||
-      this.stopped ||
-      this.options.suspended?.() ||
-      this.store.global.runningRuns().some((r) => (r.lane ?? 'jobs') === 'jobs')
-    )
-      return;
+    if (this.active || this.stopped || this.options.suspended?.()) return;
     this.active = true;
     try {
       const runs = this.store.global.runs(0, 'companies');
       const latest = runs[0];
-      if (latest?.status === 'paused') {
-        if (!/Restarted|shutdown/i.test(latest.reason ?? '')) return;
-        await this.engine.control(latest.id, 'resume');
-      } else if (!runs.some((r) => r.status === 'running')) {
+      if (!runs.some((r) => r.status === 'running')) {
         if (this.store.setting('automatic-company-discovery') === 'false') return;
         if (this.options.automaticStart?.() === false) return;
-        if (Number(this.store.setting('company-discovery-next') ?? 0) > Date.now()) return;
-        this.start();
+        if (!this.store.collectionScope()) {
+          const inferred = inferCollectionScope(this.store.profile());
+          if (!inferred) return;
+          this.store.saveCollectionScope(inferred);
+        }
+        if (latest?.status === 'paused') {
+          if (!/Restarted|shutdown/i.test(latest.reason ?? '')) return;
+          await this.engine.control(latest.id, 'resume');
+        } else {
+          if (Number(this.store.setting('company-discovery-next') ?? 0) > Date.now()) return;
+          this.start();
+        }
       }
       await this.engine.tick();
     } finally {

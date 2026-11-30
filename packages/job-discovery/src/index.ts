@@ -8,6 +8,7 @@ import { AtsAdapter, SourceError, sourceEndpoint } from '@rovdo/job-sources';
 import type { JobSourceAdapter } from '@rovdo/job-sources';
 import type { SourceConfig } from '@rovdo/shared';
 import { collectionDecision, inferCollectionScope } from './collection-scope';
+import { discoveryRequests } from './discovery-requests';
 import type { CareerStore } from '@rovdo/storage';
 export { EMPLOYERS } from '@rovdo/job-sources';
 export { discoverEmployers, refreshEmployers } from './employers';
@@ -121,6 +122,12 @@ export class DiscoveryEngine {
     }
     const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(120000)]);
     const origin = new URL(sourceEndpoint(config)).origin;
+    const adapter = this.adapter(config);
+    const board = config.ats !== 'jsonld';
+    if (board && !this.store.global.claimBoard(boardIdentity, leaseOwner, this.now())) {
+      this.store.setState(id, { ...source.state, nextPollAt: this.now() + 1000 });
+      return;
+    }
     const start = this.now();
     this.store.setting('saved-poll-scope:' + id, String(scope.revision));
     let state = replay
@@ -144,7 +151,6 @@ export class DiscoveryEngine {
     state.lastPollAt = start;
     state.error = null;
     this.store.setState(id, state);
-    const adapter = this.adapter(config);
     // Recheck quota, policy and enablement at request time, not just when this poll was scheduled.
     const gate = async (url: string, signal: AbortSignal) => {
       if (new URL(url).origin !== origin) throw new Error('SOURCE_ORIGIN_BLOCKED');
@@ -168,18 +174,26 @@ export class DiscoveryEngine {
       state.requests++;
     };
     adapter.setReadGate?.(gate);
-    if (
-      this.store.global.board(boardIdentity) &&
-      !this.store.global.claimBoard(boardIdentity, leaseOwner, this.now())
-    ) {
-      this.store.setState(id, { ...source.state, nextPollAt: this.now() + 1000 });
-      return;
-    }
     try {
       for (let pageIndex = 0; pageIndex < 100; pageIndex++) {
         if (this.stopping) throw new Error('INTERRUPTED');
-        if (!adapter.setReadGate) await gate(sourceEndpoint(config), signal);
-        const page = await adapter.fetchPage(state, signal);
+        const page = await discoveryRequests(this.store).withOrigin(
+          origin,
+          false,
+          signal,
+          async () => {
+            try {
+              if (!adapter.setReadGate) await gate(sourceEndpoint(config), signal);
+              const result = await adapter.fetchPage(state, signal);
+              signal.throwIfAborted();
+              return result;
+            } catch (error) {
+              if (error instanceof SourceError && error.status === 429)
+                this.store.deferOrigin(origin, this.now() + Math.max(error.retryAfterMs, 2000));
+              throw error;
+            }
+          },
+        );
         const checkpoint = {
           cursor: state.cursor,
           lastSuccessAt: state.lastSuccessAt,

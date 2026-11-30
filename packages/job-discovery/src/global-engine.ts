@@ -35,6 +35,16 @@ import type { DiscoveryRead, DiscoveryRecord } from '@rovdo/job-sources';
 import { stable } from '@rovdo/career';
 import { discoveryQueries } from './queries';
 import { collectionDecision, inferCollectionScope } from './collection-scope';
+import { discoveryRequests } from './discovery-requests';
+
+const ARCHIVE_TIMEOUT_MS = 15000;
+const ARCHIVE_BACKOFF_MS = 60000;
+
+class OriginDeferred extends Error {
+  constructor(readonly retryAt: number) {
+    super('ORIGIN_COOLDOWN');
+  }
+}
 const initialState = () =>
   SourceStateSchema.parse({
     status: 'POLLING',
@@ -65,9 +75,17 @@ export class GlobalDiscoveryEngine {
       : DISCOVERY_SOURCES;
   }
   private work: Promise<void> | null = null;
+  private refillRequested = false;
+  private wakeDispatcher: (() => void) | undefined;
+  private archiveTurn = false;
   private stopping = false;
   private controllers = new Map<string, AbortController>();
-  private origins = new Map<string, Promise<unknown>>();
+  private readonly active = new Map<
+    string,
+    { runId: string; group: string; work: Promise<void> }
+  >();
+  // The rollback runs one bounded batch with the same leases and checkpoint format.
+  private readonly dispatchVersion = process.env.ROVDO_DISCOVERY_DISPATCHER === 'v1' ? 1 : 2;
   private readonly transport: (url: string, options?: ReadOptions) => Promise<PublicResponse>;
   private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   constructor(
@@ -356,7 +374,17 @@ export class GlobalDiscoveryEngine {
     });
   }
   async tick(): Promise<void> {
-    if (this.work || this.stopping) return this.work ?? Promise.resolve();
+    if (this.stopping) return this.work ?? Promise.resolve();
+    if (this.work) {
+      for (const id of new Set([...this.active.values()].map(({ runId }) => runId))) {
+        if (this.scopeChanged(this.store.global.run(id))) this.controllers.get(id)?.abort();
+      }
+      if (this.dispatchVersion === 2) {
+        this.refillRequested = true;
+        this.wakeDispatcher?.();
+      }
+      return this.work;
+    }
     const pending = this.cycle();
     this.work = pending;
     try {
@@ -370,31 +398,99 @@ export class GlobalDiscoveryEngine {
     for (const run of this.store.global
       .runningRuns()
       .filter((r) => (r.lane ?? 'jobs') === this.lane)) {
-      if (
-        (run.collectionScope &&
-          run.collectionScope.revision !== this.store.collectionScope()?.revision) ||
-        (!run.collectionScope && this.store.collectionScope())
-      ) {
+      if (this.scopeChanged(run)) {
         this.store.global.saveRun({
           ...run,
           status: 'paused',
           reason: 'Collection scope changed',
           updatedAt: Date.now(),
         });
+        this.store.global.releaseRunBoards(run.id);
+        this.controllers.delete(run.id);
         this.start(run.options);
       }
     }
-    for (const run of this.store.global
-      .runningRuns()
-      .filter((r) => (r.lane ?? 'jobs') === this.lane)) {
+    let runs = this.store.global.runningRuns().filter((r) => (r.lane ?? 'jobs') === this.lane);
+    const slots = this.lane === 'companies' ? 1 : 3;
+    const startLimit = this.dispatchVersion === 1 ? slots : slots * 4;
+    let starts = 0;
+    let schedulingMs = 0;
+    let failure: unknown;
+    const backgroundProviders = new Set<string>();
+    this.refillRequested = false;
+    while (!this.stopping && !failure) {
+      // A later timer tick can renew the budget while earlier I/O is still outstanding.
+      if (this.refillRequested) {
+        runs = this.store.global.runningRuns().filter((r) => (r.lane ?? 'jobs') === this.lane);
+        starts = 0;
+        schedulingMs = 0;
+        this.refillRequested = false;
+      }
+      const schedulingStarted = performance.now();
+      while (this.active.size < slots && starts < startLimit && schedulingMs < 100) {
+        const busy = [
+          ...backgroundProviders,
+          ...[...this.active.values()].map(({ group }) => group),
+        ];
+        const now = Date.now();
+        const eligible = runs.filter(
+          (run) => this.store.global.run(run.id).status === 'running' && !this.scopeChanged(run),
+        );
+        const select = (archiveOnly = false) =>
+          eligible
+            .map((run) => ({
+              run,
+              entry: this.store.global.readyForDispatch(run.id, now, busy, archiveOnly),
+            }))
+            .sort(
+              (a, b) =>
+                (b.entry?.task.priority ?? -Infinity) - (a.entry?.task.priority ?? -Infinity),
+            )
+            .find(({ entry }) => entry !== null);
+        // Carry the turn across ticks: one inventory batch can use the entire time budget.
+        const archiveTurn = this.lane === 'companies' && this.archiveTurn;
+        const next = (archiveTurn ? select(true) : undefined) ?? select();
+        if (!next?.entry) break;
+        const {
+          run,
+          entry: { task, group },
+        } = next;
+        if (!this.store.global.claimTask(task, now)) break;
+        if (this.lane === 'companies') {
+          this.archiveTurn = !archiveTurn;
+          if (task.kind === 'provider') backgroundProviders.add(group);
+        }
+        const controller = this.controllers.get(run.id) ?? new AbortController();
+        this.controllers.set(run.id, controller);
+        const work = this.process(run, task, controller.signal)
+          .catch((error: unknown) => {
+            failure = error;
+          })
+          .finally(() => {
+            this.active.delete(task.id);
+          });
+        this.active.set(task.id, { runId: run.id, group, work });
+        starts++;
+        if (schedulingMs + performance.now() - schedulingStarted >= 100) break;
+      }
+      schedulingMs += performance.now() - schedulingStarted;
+      const active = [...this.active.values()].map(({ work }) => work);
+      if (!active.length) break;
+      if (this.dispatchVersion === 1) {
+        await Promise.all(active);
+        break;
+      }
+      const wake = new Promise<void>((resolve) => {
+        this.wakeDispatcher = resolve;
+      });
+      await Promise.race([...active, wake]);
+      this.wakeDispatcher = undefined;
+      await yieldTurn();
+    }
+    await Promise.all([...this.active.values()].map(({ work }) => work));
+    if (failure) throw failure;
+    for (const run of runs) {
       if (this.stopping) break;
-      const controller = this.controllers.get(run.id) ?? new AbortController();
-      this.controllers.set(run.id, controller);
-      await Promise.all(
-        this.store.global
-          .ready(run.id, Date.now(), 3)
-          .map((t) => this.process(run, t, controller.signal)),
-      );
       if (
         this.store.global.run(run.id).status === 'running' &&
         this.store.global.stats(run.id).pending === 0
@@ -419,7 +515,7 @@ export class GlobalDiscoveryEngine {
   }
   private reader(run: DiscoveryRun, task: DiscoveryTask, signal: AbortSignal): DiscoveryRead {
     return async (url, headers) => {
-      if (signal.aborted || this.stopping) throw new Error('CANCELED');
+      this.assertActive(run, signal);
       if (!permittedPage(url)) throw new Error('POLICY_BLOCKED');
       // Immutable Common Crawl objects use multiple independent byte ranges.
       // URL-only cache keys would replay the first window for every later range.
@@ -433,10 +529,11 @@ export class GlobalDiscoveryEngine {
           body: Buffer.from(cached.body, 'base64'),
         };
       const origin = new URL(url).origin;
-      const previous = this.origins.get(origin) ?? Promise.resolve();
-      const work = previous
-        .catch(() => {})
-        .then(async () => {
+      return discoveryRequests(this.store).withOrigin(
+        origin,
+        this.lane === 'companies',
+        signal,
+        async () => {
           const cachedAgain = this.store.global.cache(cacheKey, Date.now());
           if (cachedAgain)
             return {
@@ -452,42 +549,39 @@ export class GlobalDiscoveryEngine {
             this.store.global.failure(url, Date.now());
           if (failure) throw new DiscoveryPolicyError(failure);
           const blocked = this.store.originBlockedUntil(origin);
-          if (blocked > Date.now()) throw new DiscoveryHttpError(429, blocked - Date.now());
-          if (
-            this.lane === 'companies' &&
-            this.store.global.runningRuns().some((r) => (r.lane ?? 'jobs') === 'jobs')
-          )
-            throw new Error('SEARCH_PRIORITY');
+          if (blocked > Date.now()) throw new OriginDeferred(blocked);
           const at = this.store.reserveOrigin(origin, Date.now());
           if (at > Date.now()) await this.sleep(at - Date.now(), signal);
-          if (signal.aborted) throw new Error('CANCELED');
+          this.assertActive(run, signal);
           const deferred = this.store.originBlockedUntil(origin);
-          if (deferred > Date.now()) throw new DiscoveryHttpError(429, deferred - Date.now());
+          if (deferred > Date.now()) throw new OriginDeferred(deferred);
           const newlyFailed =
             this.store.global.failure('origin:' + origin, Date.now()) ??
             this.store.global.failure(url, Date.now());
           if (newlyFailed) throw new DiscoveryPolicyError(newlyFailed);
+          const archive = [
+            'web.archive.org',
+            'index.commoncrawl.org',
+            'data.commoncrawl.org',
+          ].includes(new URL(url).hostname);
           if (this.lane === 'companies') {
-            if (this.store.global.runningRuns().some((r) => (r.lane ?? 'jobs') === 'jobs'))
-              throw new Error('SEARCH_PRIORITY');
-            const budgetSource =
-              /^(?:https:\/\/web\.archive\.org|https:\/\/(?:index|data)\.commoncrawl\.org)$/.test(
-                origin,
-              )
-                ? task.sourceId
-                : 'live-validation';
+            const budgetSource = archive ? task.sourceId : 'live-validation';
             if (!this.store.global.reserveCompanyRequest(budgetSource, Date.now()))
               throw new Error('DAILY_BUDGET');
           }
           this.store.global.note(run.id, task.sourceId, 'collecting', 0, 0, null, 1);
           let response: PublicResponse;
           const requestStarted = performance.now();
+          const requestSignal = archive
+            ? AbortSignal.any([signal, AbortSignal.timeout(ARCHIVE_TIMEOUT_MS)])
+            : signal;
           try {
             response = await this.transport(url, {
-              signal,
+              signal: requestSignal,
               ...(headers ? { headers } : {}),
-              ...(task.sourceId === 'wayback' ? { timeoutMs: 30000 } : {}),
+              ...(archive ? { timeoutMs: ARCHIVE_TIMEOUT_MS } : {}),
             });
+            requestSignal.throwIfAborted();
             this.store.global.request({
               runId: run.id,
               sourceId: task.sourceId,
@@ -521,7 +615,9 @@ export class GlobalDiscoveryEngine {
               );
               throw new DiscoveryPolicyError('TLS_CERTIFICATE_ERROR');
             }
-            throw error;
+            if (!signal.aborted && archive)
+              this.store.deferOrigin(origin, Date.now() + ARCHIVE_BACKOFF_MS);
+            throw requestSignal.aborted ? requestSignal.reason : error;
           }
           if (response.body.length > 8_000_000) throw new Error('RESPONSE_LIMIT');
           if (response.status === 429) {
@@ -551,7 +647,11 @@ export class GlobalDiscoveryEngine {
                 : retry
                   ? Date.parse(retry) - Date.now()
                   : 0;
-            if (wait > 0) this.store.deferOrigin(origin, Date.now() + wait);
+            const cooldown = Math.max(
+              Number.isFinite(wait) ? wait : 0,
+              archive && response.status >= 500 ? ARCHIVE_BACKOFF_MS : 0,
+            );
+            if (cooldown > 0) this.store.deferOrigin(origin, Date.now() + cooldown);
             throw new DiscoveryHttpError(
               response.status,
               Number.isFinite(wait) ? Math.max(0, wait) : 0,
@@ -575,26 +675,23 @@ export class GlobalDiscoveryEngine {
             ...response,
             headers: { ...response.headers, 'x-rovdo-observed-at': String(capturedAt) },
           };
-        });
-      this.origins.set(origin, work);
-      try {
-        return await work;
-      } finally {
-        if (this.origins.get(origin) === work) this.origins.delete(origin);
-      }
+        },
+      );
     };
   }
   private assertActive(run: DiscoveryRun, signal: AbortSignal) {
-    if (signal.aborted || this.stopping || this.store.global.run(run.id).status !== 'running')
-      throw new Error('CANCELED');
     if (
-      run.collectionScope &&
-      this.store.collectionScope()?.revision !== run.collectionScope.revision
+      signal.aborted ||
+      this.stopping ||
+      this.store.global.run(run.id).status !== 'running' ||
+      this.scopeChanged(run)
     )
       throw new Error('CANCELED');
   }
+  private scopeChanged(run: DiscoveryRun) {
+    return run.collectionScope?.revision !== this.store.collectionScope()?.revision;
+  }
   private async process(run: DiscoveryRun, task: DiscoveryTask, parent: AbortSignal) {
-    this.store.global.saveTask({ ...task, status: 'running' });
     const stage =
       this.lane === 'jobs'
         ? task.kind === 'provider'
@@ -657,6 +754,7 @@ export class GlobalDiscoveryEngine {
         });
       } else if (task.kind === 'provider') {
         const page = await fetchDiscoveryPage(task.sourceId, task.payload, read);
+        this.assertActive(run, signal);
         if (!page.warning && !page.next)
           this.store.global.sourceSuccess(
             task.sourceId,
@@ -670,13 +768,12 @@ export class GlobalDiscoveryEngine {
           );
         if (['wayback', 'common-crawl'].includes(task.sourceId))
           this.store.global.count(run.id, 'archiveRecords', page.rawRecords ?? page.records.length);
-        this.assertActive(run, signal);
         if (page.warning && page.next) {
           this.store.global.saveTask({
             ...task,
             status: task.attempts < 3 ? 'pending' : 'blocked',
             attempts: task.attempts + 1,
-            nextAt: Date.now() + 3600000,
+            nextAt: Date.now() + Math.max(3600000, page.retryAfterMs ?? 0),
             error: page.warning,
           });
           this.enqueue(
@@ -798,22 +895,36 @@ export class GlobalDiscoveryEngine {
       else await this.collectAts(run, task, read, signal);
       this.store.global.event(run.id, stage, 'complete', this.store.global.stats(run.id).done);
     } catch (error) {
-      if (error instanceof Error && ['SEARCH_PRIORITY', 'DAILY_BUDGET'].includes(error.message)) {
+      if (
+        parent.aborted ||
+        this.stopping ||
+        this.store.global.run(run.id).status !== 'running' ||
+        this.scopeChanged(run)
+      ) {
+        this.store.global.releaseBoard(task.id);
+        this.store.global.saveTask({ ...task, status: 'pending' });
+        return;
+      }
+      if (error instanceof Error && error.message === 'BOARD_OPTED_OUT') {
+        this.store.global.releaseBoard(task.id);
+        this.store.global.saveTask({ ...task, status: 'done', error: error.message });
+        return;
+      }
+      if (
+        error instanceof OriginDeferred ||
+        (error instanceof Error && error.message === 'DAILY_BUDGET')
+      ) {
         this.store.global.releaseBoard(task.id);
         this.store.global.saveTask({
           ...task,
           status: 'pending',
           nextAt:
-            error.message === 'DAILY_BUDGET'
-              ? Date.parse(new Date(Date.now() + 86400000).toISOString().slice(0, 10))
-              : Date.now() + 2000,
-          error: error.message,
+            error instanceof OriginDeferred
+              ? error.retryAt
+              : Date.parse(new Date(Date.now() + 86400000).toISOString().slice(0, 10)),
+          error: task.error?.startsWith('ARCHIVE_') ? task.error : error.message,
         });
-        return;
-      }
-      if (parent.aborted || this.stopping || this.store.global.run(run.id).status !== 'running') {
-        this.store.global.releaseBoard(task.id);
-        this.store.global.saveTask({ ...task, status: 'pending' });
+        this.store.global.note(run.id, task.sourceId, 'retrying', 0, 0, error.message);
         return;
       }
       const status = error instanceof DiscoveryHttpError ? error.status : 0;
@@ -864,7 +975,7 @@ export class GlobalDiscoveryEngine {
           'SCHEMA_DRIFT',
         ].includes(safe);
       const backoff = Math.max(
-        archive ? 60000 : 0,
+        archive ? ARCHIVE_BACKOFF_MS : 0,
         error instanceof DiscoveryHttpError ? error.retryAfterMs : 0,
         Math.min(3600000, 1000 * 2 ** Math.min(task.attempts + 1, 11)),
       );
@@ -898,6 +1009,8 @@ export class GlobalDiscoveryEngine {
           blocked ? 'blocked' : 'pending',
           safe,
         );
+    } finally {
+      if (task.kind === 'resolve') this.store.global.releaseBoard(task.id);
     }
   }
   private linkSnapshot(run: DiscoveryRun, sourceId: string, label: string) {
@@ -951,6 +1064,18 @@ export class GlobalDiscoveryEngine {
     const pageUrl =
       direct && task.payload.archive === true ? `${new URL(url).origin}/${direct.tenant}` : url;
     let company = typeof task.payload.company === 'string' ? task.payload.company : '';
+    if (
+      direct &&
+      !company &&
+      !this.store.global.claimBoard(
+        [direct.ats, direct.tenant, direct.region].join(':'),
+        task.id,
+        Date.now(),
+      )
+    ) {
+      this.store.global.saveTask({ ...task, status: 'pending', nextAt: Date.now() + 1000 });
+      return;
+    }
     if (direct && !company && task.payload.archive === true && direct.ats === 'greenhouse') {
       const response = await read(`https://boards-api.greenhouse.io/v1/boards/${direct.tenant}`);
       if (response.status !== 200) throw new DiscoveryHttpError(response.status);
@@ -1092,6 +1217,8 @@ export class GlobalDiscoveryEngine {
         missingGracePolls: 3,
       });
       const probe = await read(endpoint);
+      this.assertActive(run, signal);
+      if (!this.store.global.companyAllowed(direct)) throw new Error('BOARD_OPTED_OUT');
       if (probe.status !== 200) throw new DiscoveryHttpError(probe.status);
       const raw: unknown = JSON.parse(probe.body.toString('utf8'));
       const data =
@@ -1184,6 +1311,7 @@ export class GlobalDiscoveryEngine {
     const adapter = new AtsAdapter(
       { ...virtual, ...feed, company },
       async (url, options) => {
+        if (!this.store.global.companyAllowed(feed)) throw new Error('BOARD_OPTED_OUT');
         const response = await read(url, options?.headers);
         observedAt = Number(response.headers['x-rovdo-observed-at']) || Date.now();
         contentHash = createHash('sha256').update(response.body).digest('hex');
@@ -1208,6 +1336,12 @@ export class GlobalDiscoveryEngine {
               : (priorBoard?.lastModified ?? null),
         };
     const page = await adapter.fetchPage(state, signal);
+    this.assertActive(run, signal);
+    if (!this.store.global.companyAllowed(feed)) {
+      this.store.global.releaseBoard(task.id);
+      this.store.global.saveTask({ ...task, status: 'done', error: 'BOARD_OPTED_OUT' });
+      return;
+    }
     this.store.global.boardEvent(run.id, boardKey, 'checked');
     if (page.status === 304) {
       if (!priorBoard?.complete) throw new Error('SCHEMA_DRIFT');
@@ -1221,17 +1355,9 @@ export class GlobalDiscoveryEngine {
       return;
     }
 
-    this.store.global.validateCompany(feed, observedAt, {
-      ...(contentHash ? { contentHash } : {}),
-      complete: page.nextCursor === null && !page.quarantine?.length && !task.payload.partial,
-      ...(page.headers.etag ? { etag: page.headers.etag } : {}),
-      ...(page.headers['last-modified'] ? { lastModified: page.headers['last-modified'] } : {}),
-    });
-    this.store.global.boardEvent(run.id, boardKey, 'verified');
-    this.store.global.recordFinderBoard(task.sourceId, boardKey);
-    this.assertActive(run, signal);
+    if (page.nextCursor === state.cursor && page.nextCursor !== null)
+      throw new Error('NON_ADVANCING_PAGE');
     const jobs = page.jobs.map((job) => ({
-      // Live ATS validation above, separate from candidate eligibility and archive discovery.
       ...job,
       discovery: {
         kind: 'employer' as const,
@@ -1255,10 +1381,17 @@ export class GlobalDiscoveryEngine {
       virtual,
       this.scopedJobs(run, jobs),
       signal,
-      () =>
-        !run.collectionScope ||
-        this.store.collectionScope()?.revision === run.collectionScope.revision,
+      () => !this.scopeChanged(run) && this.store.global.companyAllowed(feed),
     );
+    this.assertActive(run, signal);
+    this.store.global.validateCompany(feed, observedAt, {
+      ...(contentHash ? { contentHash } : {}),
+      complete: page.nextCursor === null && !page.quarantine?.length && !task.payload.partial,
+      ...(page.headers.etag ? { etag: page.headers.etag } : {}),
+      ...(page.headers['last-modified'] ? { lastModified: page.headers['last-modified'] } : {}),
+    });
+    this.store.global.boardEvent(run.id, boardKey, 'verified');
+    this.store.global.recordFinderBoard(task.sourceId, boardKey);
     this.store.global.event(run.id, 'publish', 'complete', this.store.global.stats(run.id).jobs);
     if (this.lane === 'companies') this.store.global.event(run.id, 'register', 'complete', 1);
     this.store.global.note(
@@ -1278,8 +1411,6 @@ export class GlobalDiscoveryEngine {
       String(task.payload.listingUrl ?? task.payload.pageUrl),
       'resolved',
     );
-    if (page.nextCursor === state.cursor && page.nextCursor !== null)
-      throw new Error('NON_ADVANCING_PAGE');
     this.store.global.saveTask({
       ...task,
       status: page.nextCursor ? 'pending' : 'done',
@@ -1303,7 +1434,8 @@ export class GlobalDiscoveryEngine {
     );
     if (action === 'resume') {
       if (run.status !== 'paused') throw new Error('RUN_NOT_PAUSED');
-      await this.work;
+      await this.waitForRun(id);
+      if (this.stopping || this.store.global.run(id).status !== 'paused') return;
       if (!run.collectionScope && this.lane === 'jobs') {
         this.start(run.options);
         return;
@@ -1319,8 +1451,14 @@ export class GlobalDiscoveryEngine {
       reason: action,
     });
     this.controllers.get(id)?.abort();
-    await this.work;
-    this.controllers.delete(id);
+    await this.waitForRun(id);
+    this.store.global.releaseRunBoards(id);
+    if (this.controllers.get(id)?.signal.aborted) this.controllers.delete(id);
+  }
+  private async waitForRun(id: string) {
+    await Promise.all(
+      [...this.active.values()].filter(({ runId }) => runId === id).map(({ work }) => work),
+    );
   }
   view() {
     const runs = this.store.global.runs(0, this.lane);
@@ -1344,7 +1482,14 @@ export class GlobalDiscoveryEngine {
       coverage: run
         ? this.store.global
             .coverage(run.id)
-            .map((c) => ({ ...c, ...this.store.global.sourceTiming(c.sourceId) }))
+            .map((c) => {
+              const timing = this.store.global.sourceTiming(c.sourceId);
+              const retryAt =
+                run.status === 'running' && ['wayback', 'common-crawl'].includes(c.sourceId)
+                  ? this.store.global.nextRetry(run.id, c.sourceId, Date.now())
+                  : null;
+              return { ...c, ...timing, nextRefreshAt: retryAt ?? timing.nextRefreshAt };
+            })
             .filter(
               (s) => this.lane === 'companies' || !['wayback', 'common-crawl'].includes(s.sourceId),
             )
@@ -1367,12 +1512,17 @@ export class GlobalDiscoveryEngine {
     await this.work;
     for (const run of this.store.global
       .runningRuns()
-      .filter((r) => (r.lane ?? 'jobs') === this.lane))
+      .filter((r) => (r.lane ?? 'jobs') === this.lane)) {
+      this.store.global.releaseRunBoards(run.id);
       this.store.global.saveRun({
         ...run,
         status: 'paused',
-        reason: 'Application closed; resume to continue.',
+        reason:
+          this.lane === 'companies'
+            ? 'Application shutdown; resume background discovery on startup.'
+            : 'Application closed; resume to continue.',
         updatedAt: Date.now(),
       });
+    }
   }
 }

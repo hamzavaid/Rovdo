@@ -33,6 +33,7 @@ export class DiscoveryStore extends DiscoveryTelemetry {
  CREATE TABLE IF NOT EXISTS company_request_budget(day TEXT NOT NULL,source TEXT NOT NULL,requests INTEGER NOT NULL,PRIMARY KEY(day,source));
  CREATE TABLE IF NOT EXISTS legacy_archive_run(id TEXT PRIMARY KEY,json TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS company_board_state(identity TEXT PRIMARY KEY,json TEXT NOT NULL,lease_owner TEXT,lease_until INTEGER NOT NULL DEFAULT 0);
+ CREATE INDEX IF NOT EXISTS company_board_lease_owner ON company_board_state(lease_owner) WHERE lease_owner IS NOT NULL;
  CREATE TABLE IF NOT EXISTS company_inventory(identity TEXT PRIMARY KEY,ats TEXT NOT NULL,tenant TEXT NOT NULL,region TEXT NOT NULL,company TEXT NOT NULL,page_url TEXT NOT NULL,discovered_at INTEGER NOT NULL,observed_at INTEGER NOT NULL,validated_at INTEGER,UNIQUE(ats,tenant,region));
  CREATE INDEX IF NOT EXISTS inventory_validated ON company_inventory(validated_at,identity);
  -- Starter installation resolves each canonical board before inserting; keep those lookups indexed.
@@ -449,9 +450,15 @@ export class DiscoveryStore extends DiscoveryTelemetry {
     );
   }
   claimBoard(identity: string, owner: string, now: number) {
+    identity = identity.toLowerCase();
     const board = this.board(identity);
-    if (!board) return false;
-    this.saveBoard(board);
+    if (board) this.saveBoard(board);
+    else {
+      // A saved board can start polling before it has a directory entry.
+      this.db
+        .prepare("INSERT OR IGNORE INTO company_board_state(identity,json) VALUES(?,'{}')")
+        .run(identity);
+    }
     return !!this.db
       .prepare(
         'UPDATE company_board_state SET lease_owner=?,lease_until=? WHERE identity=? AND (lease_owner IS NULL OR lease_owner=? OR lease_until<=?)',
@@ -459,9 +466,18 @@ export class DiscoveryStore extends DiscoveryTelemetry {
       .run(owner, now + 120000, identity, owner, now).changes;
   }
   releaseBoard(owner: string) {
+    this.db.prepare("DELETE FROM company_board_state WHERE lease_owner=? AND json='{}'").run(owner);
     this.db
       .prepare('UPDATE company_board_state SET lease_owner=NULL,lease_until=0 WHERE lease_owner=?')
       .run(owner);
+  }
+  releaseRunBoards(runId: string) {
+    this.db
+      .prepare(
+        `UPDATE company_board_state SET lease_owner=NULL,lease_until=0
+        WHERE lease_owner IN (SELECT id FROM discovery_task WHERE run_id=?)`,
+      )
+      .run(runId);
   }
   boardAttempt(identity: string, now: number) {
     const board = this.board(identity);
@@ -730,6 +746,53 @@ export class DiscoveryStore extends DiscoveryTelemetry {
       .all(id, now, limit)
       .map((r) => DiscoveryTaskSchema.parse(JSON.parse(String(r.json))));
   }
+  nextRetry(id: string, sourceId: string, now: number): number | null {
+    const row = this.db
+      .prepare(
+        `SELECT MIN(next_at) AS next_at FROM discovery_task
+        WHERE run_id=? AND status='pending' AND next_at>?
+          AND json_extract(json,'$.kind')='provider' AND json_extract(json,'$.sourceId')=?
+          AND json_extract(json,'$.error') IS NOT NULL`,
+      )
+      .get(id, now, sourceId);
+    return row?.next_at == null ? null : Number(row.next_at);
+  }
+  readyForDispatch(id: string, now: number, busy: string[], archiveOnly = false) {
+    // Derive scheduling groups from existing payloads so saved cursors need no rewrite.
+    const row = this.db
+      .prepare(
+        `SELECT json, CASE json_extract(json,'$.kind')
+          WHEN 'ats' THEN coalesce('ats:' || json_extract(json,'$.payload.feed.ats') ||
+            CASE WHEN json_extract(json,'$.payload.feed.ats')='lever'
+              THEN ':' || coalesce(json_extract(json,'$.payload.feed.region'),'') ELSE '' END,id)
+          WHEN 'resolve' THEN coalesce('resolve:' || lower(substr(
+            json_extract(json,'$.payload.url'),1,
+            instr(substr(json_extract(json,'$.payload.url') || '/',9),'/')+7)),id)
+          ELSE 'provider:' || json_extract(json,'$.sourceId')
+          END AS dispatch_group
+        FROM discovery_task
+        WHERE run_id=? AND status='pending' AND next_at<=?
+          AND dispatch_group NOT IN (SELECT value FROM json_each(?))
+          AND (?=0 OR (json_extract(json,'$.kind')='provider'
+            AND json_extract(json,'$.sourceId') IN ('wayback','common-crawl')))
+        ORDER BY priority DESC,rowid LIMIT 1`,
+      )
+      .get(id, now, JSON.stringify(busy), Number(archiveOnly));
+    return row
+      ? {
+          task: DiscoveryTaskSchema.parse(JSON.parse(String(row.json))),
+          group: String(row.dispatch_group),
+        }
+      : null;
+  }
+  claimTask(task: DiscoveryTask, now: number) {
+    return !!this.db
+      .prepare(
+        `UPDATE discovery_task SET status='running',json=json_set(json,'$.status','running')
+        WHERE id=? AND run_id=? AND status='pending' AND next_at<=?`,
+      )
+      .run(task.id, task.runId, now).changes;
+  }
   /** A missing worker or source policy failure applies to all queued queries for that source. */
   blockProviders(runId: string, sourceId: string, error: string) {
     this.db
@@ -764,12 +827,14 @@ export class DiscoveryStore extends DiscoveryTelemetry {
     for (const row of this.db.prepare('SELECT json FROM discovery_run').all()) {
       const r = DiscoveryRunSchema.parse(JSON.parse(String(row.json)));
       if ((r.lane ?? 'jobs') !== lane) continue;
-      if (r.status === 'running')
+      if (r.status === 'running') {
+        this.releaseRunBoards(r.id);
         this.saveRun({
           ...r,
           status: 'paused',
           reason: 'Restarted: resume this search to continue from saved checkpoints.',
         });
+      }
     }
   }
   saveListing(input: DiscoveryListing) {
@@ -864,7 +929,11 @@ export class DiscoveryStore extends DiscoveryTelemetry {
         "SELECT json_extract(json,'$.error') code FROM discovery_task WHERE run_id=? AND json_extract(json,'$.sourceId')=? AND (status='blocked' OR json_extract(json,'$.error') LIKE 'ARCHIVE_%') ORDER BY rowid DESC LIMIT 1",
       )
       .get(runId, sourceId);
-    if (failed && ['ready', 'collecting'].includes(status)) {
+    if (
+      failed &&
+      (['ready', 'collecting'].includes(status) ||
+        (status === 'retrying' && String(failed.code).startsWith('ARCHIVE_')))
+    ) {
       status = 'partial';
       error = String(failed.code);
     }

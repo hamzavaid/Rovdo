@@ -83,11 +83,29 @@ it('moves legacy archive cursors without losing checkpoint identity and resumes 
   }
 });
 
-it('runs company discovery without a search click, but yields all new archive requests to interactive work', async () => {
+it('starts foreground work first and makes bounded archive progress while it is active', async () => {
   const store = new CareerStore(':memory:');
   store.saveCollectionScope({ version: 1, countries: ['US', 'CA', 'GB', 'DE'], origin: 'user' });
+  for (let n = 0; n < 10; n++) {
+    store.global.rememberCompany(
+      { ats: 'ashby', tenant: `fixture-${n}`, region: 'global' },
+      `Fixture ${n}`,
+      `https://jobs.ashbyhq.com/fixture-${n}`,
+      Date.now(),
+    );
+  }
   const calls: string[] = [];
-  const jobs = new GlobalDiscoveryEngine(store);
+  let finishForeground!: () => void;
+  const foreground = new Promise<void>((resolve) => {
+    finishForeground = resolve;
+  });
+  const jobs = new GlobalDiscoveryEngine(store, {
+    transport: async (url) => {
+      calls.push(url);
+      await foreground;
+      return { status: 200, headers: {}, body: Buffer.from('{"jobs":[]}') };
+    },
+  });
   const companies = new CompanyDiscoveryScheduler(store, {
     sleep: async () => {},
     transport: async (url) => {
@@ -106,18 +124,22 @@ it('runs company discovery without a search click, but yields all new archive re
     },
   });
   try {
-    const id = jobs.start({ sourceIds: ['lever'], overrides: {} });
+    const id = jobs.start({ sourceIds: ['remotive'], overrides: {} });
+    const collecting = jobs.tick();
     await companies.tick();
-    expect(calls).toEqual([]);
-    for (let n = 0; n < 5 && store.global.run(id).status === 'running'; n++) await jobs.tick();
-    await companies.tick();
+    expect(store.global.run(id).status).toBe('running');
+    expect(calls[0]).toContain('remotive.com');
     expect(
       calls.some((url) => url.includes('archive.org') || url.includes('commoncrawl.org')),
     ).toBe(true);
+    expect(calls.slice(1).length).toBeLessThanOrEqual(7);
     const before = store.global.runs().filter((r) => r.lane === 'companies').length;
     await companies.tick();
     expect(store.global.runs().filter((r) => r.lane === 'companies')).toHaveLength(before);
+    finishForeground();
+    await collecting;
   } finally {
+    finishForeground();
     await jobs.shutdown();
     await companies.shutdown();
     store.close();

@@ -45,7 +45,6 @@ export function createCareerService(
   },
 ) {
   const companies = new CompanyDiscoveryScheduler(store, {
-    suspended: () => engine.polling,
     automaticStart: () => process.env.ROVDO_OFFLINE_FIXTURES !== '1',
   });
   const controller = new AbortController();
@@ -196,8 +195,8 @@ export function createCareerService(
         }
       }
       // Explicitly started work advances even when fixture mode disables automatic startup.
-      await global.tick();
-      await companies.tick();
+      const results = await Promise.allSettled([global.tick(), companies.tick()]);
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
     },
     async command(
       input: unknown,
