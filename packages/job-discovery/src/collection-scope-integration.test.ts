@@ -70,7 +70,7 @@ it('replays a fresh raw cache for expanded geography and keeps historical marker
     store.close();
   }
 });
-it('scopes saved-company ingestion, replays expansion before the next poll, and never closes excluded history', async () => {
+it('lets only complete in-scope snapshots mark missing jobs and replays scope expansion', async () => {
   const store = new CareerStore(':memory:');
   store.saveCollectionScope({ ...us, countries: ['US', 'CA'] });
   const config = {
@@ -87,7 +87,7 @@ it('scopes saved-company ingestion, replays expansion before the next poll, and 
     missingGracePolls: 2,
   };
   store.saveSource(config);
-  let currentBody = body;
+  let currentBody: unknown = body;
   let now = Date.now();
   const engine = new DiscoveryEngine(
     store,
@@ -108,8 +108,16 @@ it('scopes saved-company ingestion, replays expansion before the next poll, and 
     expect(store.job(canadian.id).activeStatus).toBe('open');
     expect(store.jobs().some((j) => j.location === 'Germany')).toBe(false);
     const american = store.jobs().find((j) => j.location === 'United States')!;
-    currentBody = { jobs: body.jobs.filter((j) => j.location.name === 'Remote') };
-    for (let i = 0; i < 2; i++) {
+    const remoteOnly = body.jobs.filter((j) => j.location.name === 'Remote');
+    currentBody = { jobs: [...remoteOnly, { changed: true }] };
+    for (let i = 0; i < config.missingGracePolls; i++) {
+      now += 86400001;
+      await engine.poll(config.id);
+      expect(store.source(config.id)?.state.rejected).toBe(1);
+    }
+    expect(store.job(american.id).activeStatus).toBe('open');
+    currentBody = { jobs: remoteOnly };
+    for (let i = 0; i < config.missingGracePolls; i++) {
       now += 86400001;
       await engine.poll(config.id);
     }

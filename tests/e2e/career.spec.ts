@@ -84,7 +84,11 @@ test('edits a verified profile and discovers, filters and saves fixture jobs wit
     await page.getByRole('button', { name: 'Save opportunity' }).click();
     await expect(page.getByRole('button', { name: 'Remove saved opportunity' })).toBeVisible();
     await page.getByRole('button', { name: 'Companies', exact: true }).click();
-    await page.getByText('Advanced Source Management', { exact: true }).click();
+    await page.getByText('Manage saved sources', { exact: true }).click();
+    await page
+      .getByRole('region', { name: 'Saved sources' })
+      .getByText('Fixture Company', { exact: true })
+      .click();
     await page.getByRole('button', { name: 'Delete source Fixture Company' }).click();
     await expect(page.getByRole('button', { name: 'Delete source Fixture Company' })).toHaveCount(
       0,

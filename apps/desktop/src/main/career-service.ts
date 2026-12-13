@@ -330,6 +330,9 @@ export function createCareerService(
         return {
           run: run ? { id: run.id, status: run.status } : null,
           progress: store.global.progress(run),
+          ...(lane === 'companies' && run?.status === 'running'
+            ? { checkingBoards: store.global.checkingBoards(run.id) }
+            : {}),
         };
       };
       return DiscoveryStatusSchema.parse({

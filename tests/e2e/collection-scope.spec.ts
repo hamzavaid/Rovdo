@@ -49,10 +49,12 @@ test('asks for collection geography once, persists manual countries, and display
       )
       .toEqual({ scope: { version: 1, countries: ['CA', 'US'], origin: 'user' }, revision: 1 });
     await page.getByRole('button', { name: 'Companies', exact: true }).click();
+    await page.getByText('Browse starter employers', { exact: true }).click();
     await page.getByLabel('Search starter employers').fill('Mayo');
-    await expect(page.getByRole('heading', { name: 'Mayo Clinic', exact: true })).toBeVisible();
     const starter = page.getByRole('region', { name: 'Starter employers', exact: true });
+    await expect(starter.getByText('Mayo Clinic', { exact: true })).toBeVisible();
     await expect(starter.locator('.company-directory-card')).toHaveCount(1);
+    await starter.locator('.company-directory-card > summary').click();
     await expect(starter.getByText(/Coverage gap: no automatic collector/)).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('starter-coverage.png'), fullPage: true });
   } finally {

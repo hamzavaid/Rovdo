@@ -18,6 +18,8 @@ test('globally discovers an unsaved employer, separates scopes, exports and pers
       const { createRequire } = process.getBuiltinModule('node:module');
       const require = createRequire(process.cwd() + '/fixture.cjs');
       const { EventEmitter } = process.getBuiltinModule('node:events');
+      const fixture = { releaseBoard: undefined as (() => void) | undefined };
+      Object.assign(globalThis, { companyDiscoveryFixture: fixture });
       (require('node:dns/promises') as { lookup: unknown }).lookup = async () => [
         { address: '93.184.216.34', family: 4 },
       ];
@@ -50,7 +52,7 @@ test('globally discovers an unsaved employer, separates scopes, exports and pers
         else throw new Error('Unexpected fixture destination');
         return Object.assign(new EventEmitter(), {
           end() {
-            setTimeout(() => {
+            const send = () => {
               const res = Object.assign(new EventEmitter(), {
                 statusCode,
                 headers: statusCode === 429 ? { 'retry-after': '600' } : {},
@@ -58,7 +60,12 @@ test('globally discovers an unsaved employer, separates scopes, exports and pers
               callback(res);
               res.emit('data', Buffer.from(typeof data === 'string' ? data : JSON.stringify(data)));
               res.emit('end');
-            }, 20);
+            };
+            if (url.hostname === 'api.lever.co' && !fixture.releaseBoard) {
+              fixture.releaseBoard = send;
+              return;
+            }
+            setTimeout(send, 20);
           },
           destroy() {},
         });
@@ -90,23 +97,29 @@ test('globally discovers an unsaved employer, separates scopes, exports and pers
         .evaluate((e) => e.getBoundingClientRect().height),
     ).toBeLessThan(65);
     await page.getByRole('button', { name: 'Clear selection', exact: true }).click();
-    await page.evaluate(() =>
-      window.rovdo!.careerCommand({ op: 'companyDiscovery', action: 'start' }),
-    );
+    const jobsNav = page.getByRole('navigation', { name: 'Jobs views' });
+    await jobsNav.getByRole('button', { name: 'Companies', exact: true }).click();
+    await page.getByRole('button', { name: 'Discover more boards', exact: true }).click();
+    await page.getByText('Browse and test boards', { exact: true }).click();
+    await expect(
+      page.getByRole('list', { name: 'Employers currently being checked' }),
+    ).toContainText(/Unsaved Fixture|unsaved-fixture/);
     await expect
-      .poll(
-        async () => {
-          const r = await page.evaluate(() =>
-            window.rovdo!.careerCommand({
-              op: 'companyPage',
-              query: { query: '', provider: 'all', status: 'all', offset: 0, limit: 10 },
-            }),
-          );
-          return r.ok ? r.view.companyPage!.verified : 0;
-        },
-        { timeout: 30000 },
+      .poll(() =>
+        app.evaluate(() => typeof Reflect.get(globalThis, 'companyDiscoveryFixture').releaseBoard),
       )
-      .toBeGreaterThan(0);
+      .toBe('function');
+    await app.evaluate(() => Reflect.get(globalThis, 'companyDiscoveryFixture').releaseBoard());
+    const activity = page.getByRole('region', { name: 'Company discovery progress', exact: true });
+    await expect(activity.getByText(/\d+ newly verified boards? this run/)).toBeVisible({
+      timeout: 2000,
+    });
+    await expect(activity.getByRole('list', { name: 'Latest verified employers' })).toContainText(
+      'Unsaved Fixture',
+      { timeout: 2000 },
+    );
+    await jobsNav.getByRole('button', { name: 'Scope & Collection', exact: true }).click();
+    await page.getByRole('button', { name: '+ Select sources', exact: true }).click();
     await page.getByLabel('Find discovery sources', { exact: true }).fill('Lever');
     await page.getByRole('checkbox', { name: 'Lever', exact: true }).check();
     await page
@@ -172,7 +185,7 @@ test('globally discovers an unsaved employer, separates scopes, exports and pers
   }
 });
 
-test('keeps independent feeds usable during a background archive outage', async () => {
+test('publishes independent jobs and status while an archive request is stalled', async () => {
   const env = Object.fromEntries(
     Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined),
   );
@@ -190,50 +203,77 @@ test('keeps independent feeds usable during a background archive outage', async 
       const { createRequire } = process.getBuiltinModule('node:module');
       const require = createRequire(process.cwd() + '/fixture.cjs');
       const { EventEmitter } = process.getBuiltinModule('node:events');
+      const archive = { started: false, aborted: false };
+      Object.assign(globalThis, { stalledArchive: archive });
       (require('node:dns/promises') as { lookup: unknown }).lookup = async () => [
         { address: '93.184.216.34', family: 4 },
       ];
       (require('node:https') as { request: unknown }).request = (
         url: URL,
-        _options: unknown,
+        options: { signal: AbortSignal },
         callback: (r: unknown) => void,
-      ) =>
-        Object.assign(new EventEmitter(), {
+      ) => {
+        const request = Object.assign(new EventEmitter(), {
           end() {
+            if (
+              ['web.archive.org', 'index.commoncrawl.org', 'data.commoncrawl.org'].includes(
+                url.hostname,
+              ) &&
+              url.pathname !== '/robots.txt' &&
+              !archive.started
+            ) {
+              archive.started = true;
+              options.signal.addEventListener(
+                'abort',
+                () => {
+                  archive.aborted = true;
+                  request.destroy(new Error('Synthetic archive request aborted'));
+                },
+                { once: true },
+              );
+              return;
+            }
             setTimeout(() => {
               const independent = url.hostname === 'remotive.com';
+              const robots = url.pathname === '/robots.txt';
               const res = Object.assign(new EventEmitter(), {
-                statusCode: independent ? 200 : 503,
+                statusCode: independent || robots ? 200 : 503,
                 headers: {},
               });
               callback(res);
               res.emit(
                 'data',
                 Buffer.from(
-                  JSON.stringify(
-                    independent
-                      ? {
-                          jobs: [
-                            {
-                              id: 1,
-                              title: 'Independent Feed Engineer',
-                              company_name: 'Recovery Fixture',
-                              url: 'https://careers.recovery.example/jobs/1',
-                              description: 'TypeScript required.',
-                              candidate_required_location: 'Remote',
-                              job_type: 'full_time',
-                            },
-                          ],
-                        }
-                      : { error: 'Unavailable' },
-                  ),
+                  robots
+                    ? 'User-agent: *\nAllow: /'
+                    : JSON.stringify(
+                        independent
+                          ? {
+                              jobs: [
+                                {
+                                  id: 1,
+                                  title: 'Independent Feed Engineer',
+                                  company_name: 'Recovery Fixture',
+                                  url: 'https://careers.recovery.example/jobs/1',
+                                  description: 'TypeScript required.',
+                                  candidate_required_location: 'Remote',
+                                  job_type: 'full_time',
+                                },
+                              ],
+                            }
+                          : { error: 'Unavailable' },
+                      ),
                 ),
               );
               res.emit('end');
             }, 10);
           },
-          destroy() {},
+          destroy(error?: Error) {
+            if (error) request.emit('error', error);
+          },
         });
+        return request;
+      };
     });
     const page = await app.firstWindow();
     await page.evaluate(() =>
@@ -246,6 +286,12 @@ test('keeps independent feeds usable during a background archive outage', async 
     await page.evaluate(() =>
       window.rovdo!.careerCommand({ op: 'companyDiscovery', action: 'start' }),
     );
+    const readArchive = () =>
+      app.evaluate(
+        () => Reflect.get(globalThis, 'stalledArchive') as { started: boolean; aborted: boolean },
+      );
+    // Wait for the archive fixture to become active before measuring the independent feed.
+    await expect.poll(readArchive, { timeout: 10000 }).toEqual({ started: true, aborted: false });
     await page.evaluate(() =>
       window.rovdo!.careerCommand({
         op: 'startDiscovery',
@@ -259,6 +305,15 @@ test('keeps independent feeds usable during a background archive outage', async 
     await expect(
       page.getByRole('region', { name: 'Discovery progress', exact: true }),
     ).toContainText('1 unique jobs in this run');
+    const statusStart = performance.now();
+    const status = await page.evaluate(() => window.rovdo!.discoveryStatus());
+    expect(performance.now() - statusStart).toBeLessThanOrEqual(2000);
+    expect(status.jobs.progress?.jobsAdded).toBe(1);
+    expect(await readArchive()).toEqual({ started: true, aborted: false });
+    await page.evaluate(() =>
+      window.rovdo!.careerCommand({ op: 'companyDiscovery', action: 'pause' }),
+    );
+    await expect.poll(readArchive).toEqual({ started: true, aborted: true });
     const settings = await page.evaluate(() => window.rovdo!.getSettings());
     expect(settings.ok && settings.settings.profiles.length).toBe(0);
   } finally {

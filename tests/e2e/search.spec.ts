@@ -199,23 +199,24 @@ test('filters and pages cached jobs, saves searches, tracks feedback and compare
     await expect(page.getByRole('heading', { name: 'Before / After preview' })).toBeVisible();
     await nav.getByRole('button', { name: 'Companies', exact: true }).click();
     const inventory = page.getByRole('region', { name: 'Verified Source Directory' });
+    await inventory.getByText('Browse and test boards', { exact: true }).click();
     await expect(inventory.locator('.company-directory-card')).toHaveCount(25);
     const firstEmployer = await inventory
-      .locator('.company-directory-card h3')
+      .locator('.company-directory-card > summary')
       .first()
       .textContent();
     await inventory.getByRole('button', { name: 'Next', exact: true }).click();
     // The full starter release keeps subsequent inventory pages populated too.
     await expect(inventory.locator('.company-directory-card')).toHaveCount(25);
-    await expect(inventory.locator('.company-directory-card h3').first()).not.toHaveText(
+    await expect(inventory.locator('.company-directory-card > summary').first()).not.toHaveText(
       firstEmployer!,
     );
+    const savedSources = page.getByRole('region', { name: 'Saved sources', exact: true });
     await expect(
-      page.getByRole('heading', { name: 'Saved employer directory', exact: true }),
+      savedSources.getByText('Browse saved directory entries', { exact: true }),
     ).toBeVisible();
-    await expect(
-      page.getByRole('heading', { name: 'Advanced Source Management', exact: true }),
-    ).toBeVisible();
+    await savedSources.getByText('Manage saved sources', { exact: true }).click();
+    await savedSources.locator('.company-directory-card > summary').first().click();
     await expect(
       page.getByRole('button', { name: 'Refresh saved company', exact: true }),
     ).toBeVisible();

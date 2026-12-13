@@ -150,7 +150,8 @@ export function JobsWorkspace({
               const previous = old[lane];
               const current = next[lane];
               return previous.run?.id !== current.run?.id ||
-                (current.progress?.sequence ?? -1) > (previous.progress?.sequence ?? -1)
+                (current.progress?.sequence ?? -1) > (previous.progress?.sequence ?? -1) ||
+                JSON.stringify(previous.checkingBoards) !== JSON.stringify(current.checkingBoards)
                 ? current
                 : previous;
             };

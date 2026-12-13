@@ -1,9 +1,23 @@
 # Implementation mismatches
 
 Verification status: Partial
-Last reviewed: 2026-12-12
+Last reviewed: 2026-12-13
 
 The scope and starter directory implementations have focused verification. The supplied directory replaces the reference-set union requirement for the current #3 task. This is not an exhaustive implementation or security audit. Historical delivery reports remain dated evidence.
+
+## Companies and discovery release verification for #8 (2026-12-13)
+
+Companies now has three sections. The Verified Source Directory shows the company discovery run, names up to three previously unverified boards recorded in that run, and lists in-flight employer checks when the board directory is expanded. Starter employers lists bundled leads and coverage gaps. Saved sources keeps polling controls and saved policy records together. Each employer expands to show its details or available actions. The existing career and discovery IPC methods read board checks from task leases and verification outcomes from the local database.
+
+The focused integration checks confirmed that a partial feed can add valid entries without marking missing jobs. Repeated complete in-scope snapshots can mark an unseen job as unknown after its grace period. A scope exclusion preserves the job and saved history. The user guide reflects the existing 15-second deadline for Wayback and Common Crawl collection requests.
+
+The final `npm run check` exited 0. Formatting, lint, strict type checking and the build passed. Unit and integration tests reported 679 passes and eight skips. Desktop acceptance reported 25 passes and one opt-in skip. The skipped scrolling diagnostic passed in its separate opt-in run. The first complete gate reached Electron and reported two fixture failures. Both passed after the fixtures waited for their held requests to start before measuring or releasing them. The standard tool sandbox blocked Windows Electron startup through an installation access check. Native Windows test execution kept Electron's own app sandbox active and completed the desktop gate.
+
+Three serial Windows 10 trials on an Intel Core i5-6600K with Node 24.11.1 and npm 11.6.2 used 240 stored jobs and a mixed-role, mixed-country feed of 1,200 fixture records. Cached cards appeared in 312–336 ms, fresh scored results in 7.70–8.17 s, progress in 100–179 ms, and cancel completed in 87–110 ms. Input-to-next-frame p95 was 7.8–10.7 ms with no job collection and 18.4–23.7 ms under load. The maximum observed main-loop delay was 137 ms, and the renderer reported zero long tasks. Two focused Electron scenarios verified the transition from an active check to the employer’s new-verification notice and confirmed that healthy jobs and status progressed while a real archive task remained stalled. The opt-in Jobs scroll and IPC diagnostic also passed with 9,907 synthetic collected sources. Raw timings are recorded locally in `artifacts/ticket-8-responsiveness.json` and `artifacts/jobs-performance/ticket-8-electron.json`.
+
+The November 22 coverage record holds 9,957 directory entries, 9,924 recognized routes across five board families, and 33 explicit unsupported gaps. Workday remains outside the supported collection scope, and Fortune 500, Nasdaq-100 and Forbes Global 2000 memberships remain unverified. The Windows fixtures provide release regression evidence. Current live board availability, manual accessibility certification and macOS/Linux remain unverified. [Dated coverage matrix](packages/job-sources/data/workable-coverage-2026-11-22.md)
+
+The initial dependency audit reported one critical transitive `cross-spawn` finding and nine moderate findings. Updating the pinned ESLint tooling and locking `cross-spawn` 7.1.2 and `minimatch` 11.0.13 cleared the dependency gate. `npm audit --audit-level=high` exited 0 and reported zero vulnerabilities. [Ticket #8](https://github.com/hamzavaid/Rovdo/issues/8)
 
 ## Discovery responsiveness and outcome progress for #6 and #7 (2026-12-12)
 

@@ -1,6 +1,4 @@
-/** NOT RUN. Controlled collection load, not a measured performance claim.
- * The p95 100ms / maximum long-task 200ms budgets are provisional engineering assumptions.
- */
+/** Controlled collection load. The 100 ms input p95 and 200 ms stall limits are engineering budgets. */
 import { resolve } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { _electron as electron, expect, test } from '@playwright/test';
@@ -102,12 +100,13 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
                     JSON.stringify({
                       jobs: Array.from({ length: 1200 }, (_, i) => ({
                         id: i,
-                        title: `Backend Engineer Newly Collected ${i}`,
+                        title: `${['Backend Engineer', 'Data Analyst', 'Mechanical Designer'][i % 3]} Newly Collected ${i}`,
                         company_name: `Synthetic Employer ${i % 80}`,
                         url: `https://synthetic.example/fresh/${i}`,
                         description:
                           'Required Qualifications\nTypeScript and Node.js required\n4 years of backend experience\nBachelor degree required\nPreferred Qualifications\nPostgreSQL preferred',
-                        candidate_required_location: 'Remote - United States',
+                        candidate_required_location:
+                          i % 4 === 3 ? 'Remote - United Kingdom' : 'Remote - United States',
                       })),
                     }),
                   ),
@@ -141,6 +140,7 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
       contentType: 'application/json',
     });
     expect(cachedMs).toBeLessThanOrEqual(1000);
+    await expect(page.locator('.job-card .job-score > strong').first()).toBeVisible();
 
     await page.evaluate(() => {
       const samples: number[] = [];
@@ -184,6 +184,28 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
       ).discoveryUpgradeDelay = delay;
       Object.assign(globalThis, { discoveryUpgradeSql: sql });
     });
+    const searchField = page.getByLabel('Search within results', { exact: true });
+    await searchField.pressSequentially('Synthetic');
+    await expect(searchField).toHaveValue('Synthetic');
+    const idle = await page.evaluate(async () => {
+      await new Promise<void>((done) => requestAnimationFrame(() => done()));
+      const { samples, longTasks } = (
+        window as typeof window & { upgradeLatency: { samples: number[]; longTasks: number[] } }
+      ).upgradeLatency;
+      return { samples: samples.splice(0), longTasks: longTasks.splice(0) };
+    });
+    const idleMainLoop = await app.evaluate(() => {
+      const delay = (
+        globalThis as typeof globalThis & {
+          discoveryUpgradeDelay: ReturnType<typeof import('node:perf_hooks').monitorEventLoopDelay>;
+        }
+      ).discoveryUpgradeDelay;
+      const result = { count: delay.count, maximumMs: delay.max / 1_000_000 };
+      delay.reset();
+      return result;
+    });
+    expect(idle.samples.length).toBeGreaterThanOrEqual(10);
+    await searchField.fill('');
     const started = await page.evaluate(() =>
       window.rovdo!.careerCommand({
         op: 'startDiscovery',
@@ -214,11 +236,9 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
           globalThis as typeof globalThis & { discoveryUpgradeFixture: { release: () => void } }
         ).discoveryUpgradeFixture.release();
       }),
-      page.getByLabel('Search within results', { exact: true }).pressSequentially('Synthetic'),
+      searchField.pressSequentially('Synthetic'),
     ]);
-    await expect(page.getByLabel('Search within results', { exact: true })).toHaveValue(
-      'Synthetic',
-    );
+    await expect(searchField).toHaveValue('Synthetic');
     await expect
       .poll(
         async () => {
@@ -256,14 +276,14 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
     ).toContainText(/\d+ new jobs/i, { timeout: 2000 });
     const progressMs = performance.now() - progressStart;
     expect(progressMs).toBeLessThanOrEqual(2000);
-    await page.getByLabel('Search within results', { exact: true }).fill('');
+    await searchField.fill('');
     await page.getByLabel('Results per page').selectOption('50');
     await page.mouse.move(600, 500);
     await page.mouse.wheel(0, 600);
     const nav = page.getByRole('navigation', { name: 'Jobs views' });
     await nav.getByRole('button', { name: 'Scope & Collection', exact: true }).click();
     await nav.getByRole('button', { name: 'Find Jobs', exact: true }).click();
-    await page.getByLabel('Search within results', { exact: true }).fill('Newly Collected 0');
+    await searchField.fill('Newly Collected 0');
     await expect(
       page.getByRole('heading', { name: 'Backend Engineer Newly Collected 0', exact: true }),
     ).toBeVisible({ timeout: 15000 });
@@ -324,6 +344,8 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
     expect(latency.samples.length).toBeGreaterThanOrEqual(10);
     const sorted = [...latency.samples].sort((a, b) => a - b);
     const inputP95Ms = sorted[Math.ceil(sorted.length * 0.95) - 1]!;
+    const sortedIdle = [...idle.samples].sort((a, b) => a - b);
+    const idleInputP95Ms = sortedIdle[Math.ceil(sortedIdle.length * 0.95) - 1]!;
     const mainLoop = await app.evaluate(() => {
       const delay = (
         globalThis as typeof globalThis & {
@@ -345,6 +367,7 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
         progressMs,
         cancelMs,
         inputP95Ms,
+        idle: { ...idle, inputP95Ms: idleInputP95Ms, mainLoop: idleMainLoop },
         renderer: latency,
         mainLoop,
         sqlite,

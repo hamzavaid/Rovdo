@@ -159,6 +159,11 @@ export const CompanyBoardSchema = z.strictObject({
   origin: z.string(),
 });
 export type CompanyBoard = z.infer<typeof CompanyBoardSchema>;
+const CompanyBoardSummarySchema = CompanyBoardSchema.pick({
+  identity: true,
+  company: true,
+  tenant: true,
+});
 export const PipelineEventSchema = z.strictObject({
   sequence: z.number().int(),
   runId: z.uuid(),
@@ -203,6 +208,7 @@ export const CompanyQuerySchema = z.strictObject({
 });
 export const CompanyPageSchema = z.strictObject({
   rows: z.array(CompanyBoardSchema),
+  newlyVerified: z.array(CompanyBoardSummarySchema).max(3),
   total: z.number().int(),
   verified: z.number().int(),
   enabled: z.number().int(),
@@ -311,6 +317,7 @@ export type DiscoveryProgress = z.infer<typeof DiscoveryProgressSchema>;
 const DiscoveryLaneStatusSchema = z.strictObject({
   run: DiscoveryRunSchema.pick({ id: true, status: true }).nullable(),
   progress: DiscoveryProgressSchema.optional(),
+  checkingBoards: z.array(CompanyBoardSummarySchema).max(10).optional(),
 });
 export const DISCOVERY_STATUS_CHANNEL = 'rovdo:discovery-status';
 export const DiscoveryStatusRequestSchema = z.strictObject({});

@@ -103,10 +103,11 @@ test('automatically collects shipped Workable employers and retains scoped jobs 
     ).toHaveCount(0);
     await expect(page.locator('.job-card')).toHaveCount(1);
     await page.getByRole('button', { name: 'Companies', exact: true }).click();
+    await page.getByText('Browse starter employers', { exact: true }).click();
     await page.getByLabel('Search starter employers').fill('Hugging Face');
     const starter = page.getByRole('region', { name: 'Starter employers', exact: true });
-    await expect(starter.getByRole('heading', { name: 'Hugging Face', exact: true })).toBeVisible();
-    await expect(starter).toContainText('Intended adapter: workable');
+    await starter.getByText('Hugging Face', { exact: true }).click();
+    await expect(starter.getByText(/Intended adapter: workable/)).toBeVisible();
     await app.close();
     app = await electron.launch({ args, env });
     page = await app.firstWindow();

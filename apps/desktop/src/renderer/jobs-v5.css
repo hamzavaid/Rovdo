@@ -281,22 +281,26 @@
   margin-top: 22px;
   font-size: 13px;
 }
-.company-metrics {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
-  margin: 14px 0;
+.company-verification {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-inline-start: 3px solid var(--success);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--success) 12%, transparent);
 }
-.company-metrics strong {
-  display: block;
-  font-size: 25px;
-  margin: 5px 0;
+.company-verification strong {
+  color: var(--success);
 }
-.company-metrics span,
-.company-metrics small {
-  display: block;
-  font-size: 12px;
-  color: var(--muted);
+.company-verification ul {
+  margin: 6px 0 0;
+  padding-inline-start: 20px;
+}
+.company-list {
+  margin-top: 14px;
+}
+.company-list summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
 }
 .company-filters {
   display: grid;
@@ -308,7 +312,7 @@
   padding: 14px 0;
   border-top: 1px solid var(--border);
 }
-.company-directory-card h3 small {
+.company-directory-card summary small {
   font-size: 12px;
   font-weight: 400;
   color: var(--muted);

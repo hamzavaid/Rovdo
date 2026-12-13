@@ -109,18 +109,23 @@ test('Search All Saved Companies collects fixture feeds without employer identif
       page.getByRole('heading', { name: 'Verified Source Directory', exact: true }),
     ).toBeVisible();
     const inventory = page.getByRole('region', { name: 'Verified Source Directory', exact: true });
+    const browse = inventory.getByText('Browse and test boards', { exact: true });
+    await expect(inventory.locator('.company-directory-card:visible')).toHaveCount(0);
+    await browse.focus();
+    await page.keyboard.press('Enter');
     // The supplied starter release fills a page; collection status is independent of inclusion.
     await expect(inventory.locator('.company-directory-card:visible')).toHaveCount(25);
     const entry = inventory.locator('.company-directory-card:visible').first();
-    const heading = entry.locator('h3'),
-      toggle = entry.getByRole('button', { name: 'Disable', exact: true });
-    const bounds = await Promise.all([
-      heading.boundingBox(),
-      toggle.boundingBox(),
-      entry.locator('.help-text').first().boundingBox(),
-    ]);
-    expect(bounds[1]!.x).toBeGreaterThanOrEqual(bounds[0]!.x + bounds[0]!.width);
-    expect(bounds[2]!.y).toBeGreaterThanOrEqual(bounds[1]!.y + bounds[1]!.height);
+    const employer = entry.locator('summary').first();
+    const toggle = entry.getByRole('button', { name: 'Disable', exact: true });
+    await expect(toggle).toBeHidden();
+    await employer.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toBeVisible();
+    await expect(entry.getByRole('button', { name: 'Test', exact: true })).toBeVisible();
+    expect(await entry.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+      true,
+    );
     await entry.screenshot({ path: test.info().outputPath('source-directory-entry.png') });
     const settings = await page.evaluate(() => window.rovdo!.getSettings());
     expect(settings.ok && settings.settings.profiles.length).toBe(0);

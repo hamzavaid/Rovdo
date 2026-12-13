@@ -442,6 +442,22 @@ export class DiscoveryStore extends DiscoveryTelemetry {
       )
       .run(parsed.identity, JSON.stringify(parsed));
   }
+  checkingBoards(runId: string) {
+    return this.db
+      .prepare(
+        `SELECT i.identity,i.company,i.tenant FROM discovery_task t
+        JOIN company_board_state b ON b.lease_owner=t.id
+        JOIN company_inventory i ON i.identity=b.identity
+        WHERE t.run_id=? AND t.status='running' AND b.lease_until>?
+        ORDER BY i.identity LIMIT 10`,
+      )
+      .all(runId, Date.now())
+      .map((row) => ({
+        identity: String(row.identity),
+        company: String(row.company),
+        tenant: String(row.tenant),
+      }));
+  }
   companyPage(input: unknown = {}) {
     const q = CompanyQuerySchema.parse(input);
     const base =
@@ -472,8 +488,25 @@ export class DiscoveryStore extends DiscoveryTelemetry {
       .map((r) => this.board(String(r.identity))!);
     const count = (clause: string) =>
       Number(this.db.prepare(`SELECT COUNT(*) n ${base} WHERE ${clause}`).get()!.n);
+    const companyRun = this.currentRun('companies');
     return {
       rows,
+      // Use durable first-verification outcomes so an ordinary refresh cannot appear as a new board.
+      newlyVerified: companyRun
+        ? this.db
+            .prepare(
+              `SELECT i.identity,i.company,i.tenant FROM discovery_outcome o
+              JOIN company_inventory i ON i.identity=o.identity
+              WHERE o.run_id=? AND o.kind='employer-added' AND i.validated_at IS NOT NULL
+              ORDER BY i.validated_at DESC,i.identity LIMIT 3`,
+            )
+            .all(companyRun.id)
+            .map((row) => ({
+              identity: String(row.identity),
+              company: String(row.company),
+              tenant: String(row.tenant),
+            }))
+        : [],
       total,
       verified: count('i.validated_at IS NOT NULL'),
       enabled: count(enabled + ' AND i.validated_at IS NOT NULL'),

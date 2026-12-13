@@ -44,6 +44,7 @@ export function PipelineActivity({
   command,
   busy,
   onHealth,
+  newlyVerified,
 }: {
   view: Discovery | undefined;
   lane: 'jobs' | 'companies';
@@ -51,6 +52,7 @@ export function PipelineActivity({
   command: Command;
   busy: boolean;
   onHealth?: () => void;
+  newlyVerified?: NonNullable<View['companyPage']>['newlyVerified'] | undefined;
 }) {
   const currentStatus =
     status &&
@@ -69,7 +71,7 @@ export function PipelineActivity({
       : command({ op: 'companyDiscovery', action });
   return (
     <section
-      className="surface-card pipeline-activity"
+      className={lane === 'jobs' ? 'surface-card pipeline-activity' : 'pipeline-activity'}
       aria-label={lane === 'jobs' ? 'Discovery progress' : 'Company discovery progress'}
       aria-live="polite"
     >
@@ -117,11 +119,26 @@ export function PipelineActivity({
           )}
         </div>
       </div>
+      {lane === 'companies' && !!progress?.employersAdded && (
+        <div className="company-verification">
+          <strong>
+            {progress.employersAdded} newly verified{' '}
+            {progress.employersAdded === 1 ? 'board' : 'boards'} this run
+          </strong>
+          {!!newlyVerified?.length && (
+            <ul aria-label="Latest verified employers">
+              {newlyVerified.map((board) => (
+                <li key={board.identity}>{board.company || board.tenant}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       <div className="collection-counters">
         {progress ? (
           <>
             <span>{progress.employersChecked} employers checked</span>
-            <span>{progress.employersAdded} employers added</span>
+            {lane === 'jobs' && <span>{progress.employersAdded} employers added</span>}
             <span>{progress.jobsAdded} new jobs</span>
             <span>{progress.jobsUpdated} updated jobs</span>
             <span>{progress.unchangedChecks} unchanged checks</span>
@@ -340,8 +357,8 @@ function SavedEmployerDirectory({ entries }: { entries: View['directory'] }) {
     `${e.company} ${e.ats} ${e.tenant}`.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
-    <section className="surface-card" aria-labelledby="saved-directory-title">
-      <h2 id="saved-directory-title">Saved employer directory</h2>
+    <details className="company-list">
+      <summary>Browse saved directory entries</summary>
       <p className="help-text">
         All saved directory entries, including public career pages and sources not yet in the
         live-board inventory. Policy approval and historical verification do not guarantee current
@@ -359,22 +376,22 @@ function SavedEmployerDirectory({ entries }: { entries: View['directory'] }) {
       </label>
       <p className="help-text">{rows.length} saved directory sources</p>
       {rows.slice(offset, offset + 25).map((e) => (
-        <article className="company-directory-card" key={e.id}>
-          <h3>
+        <details className="company-directory-card" key={e.id}>
+          <summary>
             {e.company || 'Employer name pending'}{' '}
             <small>
               {e.ats} / {e.tenant}
             </small>
-          </h3>
+          </summary>
           <p className="help-text">
             Policy: {e.policy} · Last verification: {dateLabel(Date.parse(e.verifiedAt))}
           </p>
           <p className="help-text company-source-url">{e.pageUrl ?? e.reference}</p>
-        </article>
+        </details>
       ))}
       {!rows.length && <p>No saved directory sources match.</p>}
       <Pager offset={offset} size={25} total={rows.length} onChange={setOffset} />
-    </section>
+    </details>
   );
 }
 export function CompaniesWorkspace({
@@ -396,6 +413,8 @@ export function CompaniesWorkspace({
     limit: 25,
   });
   const [page, setPage] = useState(view?.companyPage),
+    [boardListOpen, setBoardListOpen] = useState(false),
+    [boardRevision, setBoardRevision] = useState(0),
     [error, setError] = useState(''),
     [log, setLog] = useState(false),
     [manual, setManual] = useState(false);
@@ -410,8 +429,10 @@ export function CompaniesWorkspace({
         .rovdo!.careerCommand({ op: 'companyPage', query })
         .then((r) => {
           if (!stale) {
-            if (r.ok) setPage(r.view.companyPage);
-            else setError(r.code);
+            if (r.ok) {
+              setPage(r.view.companyPage);
+              setError('');
+            } else setError(r.code);
           }
         })
         .catch(() => {
@@ -425,15 +446,20 @@ export function CompaniesWorkspace({
       clearTimeout(timer);
       clearInterval(poll);
     };
-  }, [query, view?.companyPage?.verified, view?.companyDiscovery?.run?.updatedAt]);
+  }, [
+    query,
+    boardRevision,
+    view?.companyPage?.verified,
+    status?.run?.id,
+    status?.progress?.employersAdded,
+  ]);
   async function change(
     identity: string,
     action: 'enable' | 'disable' | 'retire' | 'refresh' | 'interval' | 'test',
     intervalMs?: number,
   ) {
     await command({ op: 'companyBoard', identity, action, intervalMs });
-    const r = await window.rovdo!.careerCommand({ op: 'companyPage', query });
-    if (r.ok) setPage(r.view.companyPage);
+    setBoardRevision((revision) => revision + 1);
   }
   return (
     <section className="jobs-page">
@@ -447,212 +473,251 @@ export function CompaniesWorkspace({
           <button onClick={() => setLog(true)}>Request Log</button>
         </div>
       </div>
-      <div className="button-row">
-        <button
-          disabled={
-            busy || ['running', 'paused'].includes(view?.companyDiscovery?.run?.status ?? '')
-          }
-          onClick={() => void command({ op: 'companyDiscovery', action: 'start' })}
-        >
-          Discover more boards
-        </button>
-        <label>
-          <input
-            type="checkbox"
-            checked={view?.automaticCompanyDiscovery ?? true}
-            onChange={(e) =>
-              void command({
-                op: 'companyDiscovery',
-                action: 'automatic',
-                enabled: e.target.checked,
-              })
-            }
-          />
-          Automatic company discovery
-        </label>
-      </div>
-      <PipelineActivity
-        view={view?.companyDiscovery}
-        lane="companies"
-        status={status}
-        command={command}
-        busy={busy}
-      />
-      <div className="company-metrics">
-        {[
-          [page?.verified, 'Verified boards'],
-          [page?.enabled, 'Enabled verified boards'],
-          [page?.due, 'Due for refresh'],
-        ].map(([count, label]) => (
-          <div className="surface-card" key={label}>
-            <strong>{count ?? '—'}</strong>
-            <span>{label}</span>
-          </div>
-        ))}
-      </div>
       <section className="surface-card" aria-labelledby="verified-directory-title">
         <h2 id="verified-directory-title">Verified Source Directory</h2>
-        <p className="help-text">
-          Pending leads, verified tenants and employer names are distinct. Disabling or removing a
-          board preserves its opt-out and saved jobs.
-        </p>
-        <div className="company-filters">
+        <div className="button-row">
+          <button
+            disabled={
+              busy || ['running', 'paused'].includes(view?.companyDiscovery?.run?.status ?? '')
+            }
+            onClick={() => void command({ op: 'companyDiscovery', action: 'start' })}
+          >
+            Discover more boards
+          </button>
           <label>
-            Search companies
             <input
-              value={query.query}
-              onChange={(e) => setQuery({ ...query, query: e.target.value, offset: 0 })}
+              type="checkbox"
+              checked={view?.automaticCompanyDiscovery ?? true}
+              onChange={(e) =>
+                void command({
+                  op: 'companyDiscovery',
+                  action: 'automatic',
+                  enabled: e.target.checked,
+                })
+              }
             />
-          </label>
-          <label>
-            ATS provider
-            <select
-              value={query.provider}
-              onChange={(e) =>
-                setQuery({ ...query, provider: e.target.value as typeof query.provider, offset: 0 })
-              }
-            >
-              {['all', 'greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workable'].map((v) => (
-                <option key={v}>{v}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Status
-            <select
-              value={query.status}
-              onChange={(e) =>
-                setQuery({ ...query, status: e.target.value as typeof query.status, offset: 0 })
-              }
-            >
-              {['all', 'enabled', 'disabled', 'due', 'pending'].map((v) => (
-                <option key={v}>{v}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Companies per page
-            <select
-              value={query.limit}
-              onChange={(e) =>
-                setQuery({ ...query, limit: Number(e.target.value) as 10 | 25 | 50, offset: 0 })
-              }
-            >
-              {[10, 25, 50].map((v) => (
-                <option key={v}>{v}</option>
-              ))}
-            </select>
+            Automatic company discovery
           </label>
         </div>
-        {error && <p role="alert">{error}</p>}
-        <p className="help-text" role="status">
-          {page?.total ?? 0} boards match. Showing {page?.rows.length ? query.offset + 1 : 0}–
-          {query.offset + (page?.rows.length ?? 0)}. Use the page controls to browse the complete
-          inventory.
-        </p>
-        {page?.rows.map((b) => (
-          <article className="company-directory-card" key={b.identity}>
-            <div className="jobs-row">
-              <h3>
-                {b.company || 'Employer name pending'}{' '}
-                <small>
-                  {b.ats} / {b.tenant}
-                </small>
-              </h3>
-              <div className="button-row">
-                <button
-                  disabled={busy || !b.enabled}
-                  onClick={() => void change(b.identity, 'test')}
-                >
-                  Test
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={() => void change(b.identity, b.enabled ? 'disable' : 'enable')}
-                >
-                  {b.enabled ? 'Disable' : 'Enable'}
-                </button>
-                <button
-                  className="source-remove"
-                  aria-label={`Remove ${b.company || b.tenant}`}
-                  disabled={busy}
-                  onClick={() => void change(b.identity, 'retire')}
-                >
-                  ×
-                </button>
-              </div>
-            </div>
-            <p className="help-text">
-              {b.validatedAt ? 'Live tenant verified' : 'Unverified lead'} · Name: {b.nameStatus} ·{' '}
-              {b.health}
-              {b.retiredAt ? ' · Removed by user' : ''}
-            </p>
-            <p className="help-text">
-              Last success: {dateLabel(b.lastSuccess)} · Next refresh:{' '}
-              {dateLabel(Math.max(b.nextRefresh, b.retryAt))}
-            </p>
-            <details>
-              <summary>Board settings and provenance</summary>
-              <code>{b.pageUrl}</code>
-              <p>
-                First seen {dateLabel(b.discoveredAt)} · Origin: {b.origin}
-              </p>
-              <label>
-                Refresh interval
-                <select
-                  value={b.intervalMs}
-                  onChange={(e) => void change(b.identity, 'interval', Number(e.target.value))}
-                >
-                  {[
-                    [3600000, 'Hourly'],
-                    [21600000, 'Every 6 hours'],
-                    [86400000, 'Daily'],
-                    [604800000, 'Weekly'],
-                  ].map(([n, l]) => (
-                    <option key={n} value={n}>
-                      {l}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                disabled={busy || !b.enabled}
-                onClick={() => void change(b.identity, 'refresh')}
-              >
-                Refresh on next search
-              </button>
-              <p className="help-text">
-                Technical verification does not grant saved-company polling permission. Incomplete
-                snapshots cannot close missing jobs.
-              </p>
-            </details>
-          </article>
-        ))}
-        {!page?.rows.length && (
-          <p>
-            No companies match this selection. Discovery can continue independently of Find Jobs.
-          </p>
-        )}
-        <Pager
-          offset={query.offset}
-          size={query.limit}
-          total={page?.total ?? 0}
-          onChange={(offset) => setQuery({ ...query, offset })}
+        <PipelineActivity
+          view={view?.companyDiscovery}
+          lane="companies"
+          status={status}
+          command={command}
+          busy={busy}
+          newlyVerified={page?.newlyVerified}
         />
+        <div className="collection-counters">
+          {[
+            [page?.verified, 'Verified boards'],
+            [page?.enabled, 'Enabled verified boards'],
+            [page?.due, 'Due for refresh'],
+          ].map(([count, label]) => (
+            <span key={label}>
+              {count ?? '—'} {label}
+            </span>
+          ))}
+        </div>
+        <details
+          className="company-list"
+          onToggle={(event) => setBoardListOpen(event.currentTarget.open)}
+        >
+          <summary>Browse and test boards</summary>
+          {boardListOpen && (
+            <>
+              {status?.run?.status === 'running' && (
+                <div className="help-text">
+                  <strong>Currently checking</strong>
+                  {status.checkingBoards?.length ? (
+                    <ul aria-label="Employers currently being checked">
+                      {status.checkingBoards.map((board) => (
+                        <li key={board.identity}>{board.company || board.tenant}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>No employer board check is active right now.</p>
+                  )}
+                </div>
+              )}
+              <div className="company-filters">
+                <label>
+                  Search companies
+                  <input
+                    value={query.query}
+                    onChange={(e) => setQuery({ ...query, query: e.target.value, offset: 0 })}
+                  />
+                </label>
+                <label>
+                  ATS provider
+                  <select
+                    value={query.provider}
+                    onChange={(e) =>
+                      setQuery({
+                        ...query,
+                        provider: e.target.value as typeof query.provider,
+                        offset: 0,
+                      })
+                    }
+                  >
+                    {['all', 'greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workable'].map(
+                      (v) => (
+                        <option key={v}>{v}</option>
+                      ),
+                    )}
+                  </select>
+                </label>
+                <label>
+                  Status
+                  <select
+                    value={query.status}
+                    onChange={(e) =>
+                      setQuery({
+                        ...query,
+                        status: e.target.value as typeof query.status,
+                        offset: 0,
+                      })
+                    }
+                  >
+                    {['all', 'enabled', 'disabled', 'due', 'pending'].map((v) => (
+                      <option key={v}>{v}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Companies per page
+                  <select
+                    value={query.limit}
+                    onChange={(e) =>
+                      setQuery({
+                        ...query,
+                        limit: Number(e.target.value) as 10 | 25 | 50,
+                        offset: 0,
+                      })
+                    }
+                  >
+                    {[10, 25, 50].map((v) => (
+                      <option key={v}>{v}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {error && <p role="alert">{error}</p>}
+              <p className="help-text" role="status">
+                {page?.total ?? 0} boards match. Showing {page?.rows.length ? query.offset + 1 : 0}–
+                {query.offset + (page?.rows.length ?? 0)}. Use the page controls to browse the
+                complete inventory.
+              </p>
+              {page?.rows.map((b) => (
+                <details className="company-directory-card" key={b.identity}>
+                  <summary>
+                    {b.company || 'Employer name pending'}{' '}
+                    <small>
+                      {b.ats} / {b.tenant}
+                    </small>
+                  </summary>
+                  <p className="help-text">
+                    {b.validatedAt ? 'Live tenant verified' : 'Unverified lead'} · Name:{' '}
+                    {b.nameStatus} · {b.health}
+                    {b.retiredAt ? ' · Removed by user' : ''}
+                  </p>
+                  <div className="button-row">
+                    <button
+                      disabled={busy || !b.enabled}
+                      onClick={() => void change(b.identity, 'test')}
+                    >
+                      Test
+                    </button>
+                    <button
+                      disabled={busy}
+                      onClick={() => void change(b.identity, b.enabled ? 'disable' : 'enable')}
+                    >
+                      {b.enabled ? 'Disable' : 'Enable'}
+                    </button>
+                    <button
+                      className="source-remove"
+                      aria-label={`Remove ${b.company || b.tenant}`}
+                      disabled={busy}
+                      onClick={() => void change(b.identity, 'retire')}
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <p className="help-text">
+                    Last success: {dateLabel(b.lastSuccess)} · Next refresh:{' '}
+                    {dateLabel(Math.max(b.nextRefresh, b.retryAt))}
+                  </p>
+                  <details>
+                    <summary>Board settings and provenance</summary>
+                    <code>{b.pageUrl}</code>
+                    <p>
+                      First seen {dateLabel(b.discoveredAt)} · Origin: {b.origin}
+                    </p>
+                    <label>
+                      Refresh interval
+                      <select
+                        value={b.intervalMs}
+                        onChange={(e) =>
+                          void change(b.identity, 'interval', Number(e.target.value))
+                        }
+                      >
+                        {[
+                          [3600000, 'Hourly'],
+                          [21600000, 'Every 6 hours'],
+                          [86400000, 'Daily'],
+                          [604800000, 'Weekly'],
+                        ].map(([n, l]) => (
+                          <option key={n} value={n}>
+                            {l}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button
+                      disabled={busy || !b.enabled}
+                      onClick={() => void change(b.identity, 'refresh')}
+                    >
+                      Refresh on next search
+                    </button>
+                    <p className="help-text">
+                      Technical verification does not grant saved-company polling permission.
+                      Incomplete snapshots cannot close missing jobs.
+                    </p>
+                  </details>
+                </details>
+              ))}
+              {!page?.rows.length && (
+                <p>
+                  No companies match this selection. Discovery can continue independently of Find
+                  Jobs.
+                </p>
+              )}
+              <Pager
+                offset={query.offset}
+                size={query.limit}
+                total={page?.total ?? 0}
+                onChange={(offset) => setQuery({ ...query, offset })}
+              />
+            </>
+          )}
+        </details>
+        <details className="company-list">
+          <summary>Company discovery health</summary>
+          <HealthTable view={view?.companyDiscovery} />
+        </details>
       </section>
       <StarterEmployerDirectory initial={view?.starterDirectoryPage} />
-      <SavedEmployerDirectory entries={view?.directory ?? []} />
       <section className="surface-card" aria-labelledby="advanced-source-title">
-        <h2 id="advanced-source-title">Advanced Source Management</h2>
-        <ManualJobSource command={command} busy={busy} />
-        <p className="help-text">
-          Optional saved-company polling controls. Removing a source preserves collected jobs, saved
-          opportunities and the opt-out record.
-        </p>
-        {view?.sources.map((s) => (
-          <article className="company-directory-card" key={s.config.id}>
-            <div className="jobs-row">
-              <h3>{s.config.company}</h3>
+        <h2 id="advanced-source-title">Saved sources</h2>
+        <details className="company-list">
+          <summary>Manage saved sources</summary>
+          <ManualJobSource command={command} busy={busy} />
+          <p className="help-text">
+            Optional saved-company polling controls. Removing a source preserves collected jobs,
+            saved opportunities and the opt-out record.
+          </p>
+          {view?.sources.map((s) => (
+            <details className="company-directory-card" key={s.config.id}>
+              <summary>{s.config.company}</summary>
               <div className="button-row">
                 <button
                   disabled={busy}
@@ -673,24 +738,21 @@ export function CompaniesWorkspace({
                   ×
                 </button>
               </div>
-            </div>
-            <p className="help-text">
-              {s.state.status} · {s.state.error ?? 'No recorded failure'} · Last success{' '}
-              {dateLabel(s.state.lastSuccessAt)} · Next refresh {dateLabel(s.state.nextPollAt)}
-            </p>
-            <button
-              disabled={busy || !s.config.enabled}
-              onClick={() => void command({ op: 'pollCompany', id: s.config.id })}
-            >
-              Refresh saved company
-            </button>
-          </article>
-        ))}
+              <p className="help-text">
+                {s.state.status} · {s.state.error ?? 'No recorded failure'} · Last success{' '}
+                {dateLabel(s.state.lastSuccessAt)} · Next refresh {dateLabel(s.state.nextPollAt)}
+              </p>
+              <button
+                disabled={busy || !s.config.enabled}
+                onClick={() => void command({ op: 'pollCompany', id: s.config.id })}
+              >
+                Refresh saved company
+              </button>
+            </details>
+          ))}
+        </details>
+        <SavedEmployerDirectory entries={view?.directory ?? []} />
       </section>
-      <details className="surface-card">
-        <summary>Company discovery health</summary>
-        <HealthTable view={view?.companyDiscovery} />
-      </details>
       {log && (
         <RequestLog
           lane="companies"

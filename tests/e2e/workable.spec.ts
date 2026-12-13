@@ -75,6 +75,7 @@ test('registers a Workable source, collects scoped jobs and retains them across 
     );
     await page.getByRole('button', { name: 'Jobs', exact: true }).click();
     await page.getByRole('button', { name: 'Companies', exact: true }).click();
+    await page.getByText('Manage saved sources', { exact: true }).click();
     await page.getByText('Register a saved ATS tenant manually', { exact: true }).click();
     const registration = page
       .locator('details')
@@ -87,8 +88,10 @@ test('registers a Workable source, collects scoped jobs and retains them across 
       .check();
     await page.getByRole('button', { name: 'Add source', exact: true }).click();
     const source = page
-      .locator('article')
-      .filter({ has: page.getByRole('heading', { name: 'Fixture Museum', exact: true }) });
+      .getByRole('region', { name: 'Saved sources' })
+      .locator('.company-directory-card')
+      .filter({ has: page.getByText('Fixture Museum', { exact: true }) });
+    await source.locator('summary').click();
     await source.getByRole('button', { name: 'Refresh saved company', exact: true }).click();
     await expect(source).toContainText('OK', { timeout: 15000 });
     await page
@@ -108,9 +111,12 @@ test('registers a Workable source, collects scoped jobs and retains them across 
     ).toBeVisible();
     await page.getByRole('button', { name: 'Companies', exact: true }).click();
     const inventory = page.getByRole('region', { name: 'Verified Source Directory', exact: true });
+    await inventory.getByText('Browse and test boards', { exact: true }).click();
     await inventory.getByLabel('ATS provider').selectOption('workable');
     await expect(
-      inventory.getByRole('heading', { name: 'Fixture Museum workable / fixture', exact: true }),
+      inventory
+        .locator('.company-directory-card > summary')
+        .filter({ hasText: 'Fixture Museum workable / fixture' }),
     ).toBeVisible();
   } finally {
     await app.close();
