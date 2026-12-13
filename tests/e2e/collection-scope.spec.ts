@@ -3,6 +3,10 @@ import { mkdir } from 'node:fs/promises';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { CareerStore } from '../../packages/storage/src/career';
 import { emptyProfile } from '../../packages/career/src/index';
+import {
+  installStarterDirectory,
+  REVIEWED_STARTER_DIRECTORY,
+} from '../../packages/job-sources/src/starter-directory';
 const launch = async (directory: string) => {
   const env = Object.fromEntries(
     Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined),
@@ -13,6 +17,14 @@ const launch = async (directory: string) => {
 };
 test('asks for collection geography once, persists manual countries, and displays unsupported directory gaps', async () => {
   const directory = test.info().outputPath('scope-data');
+  await mkdir(directory, { recursive: true });
+  const fixture = new CareerStore(resolve(directory, 'rovdo.sqlite'));
+  try {
+    // Exercise the installed gap independently of when the full release reaches this employer.
+    await installStarterDirectory(REVIEWED_STARTER_DIRECTORY, fixture);
+  } finally {
+    fixture.close();
+  }
   let app = await launch(directory);
   try {
     let page = await app.firstWindow();

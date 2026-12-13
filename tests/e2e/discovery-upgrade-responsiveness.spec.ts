@@ -377,7 +377,22 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
     expect(inputP95Ms).toBeLessThanOrEqual(100);
     expect(Math.max(0, ...latency.longTasks)).toBeLessThanOrEqual(200);
     expect(mainLoop.count).toBeGreaterThan(0);
-    expect(mainLoop.maximumMs).toBeLessThanOrEqual(200);
+    expect(
+      mainLoop.maximumMs,
+      JSON.stringify({
+        cachedMs,
+        freshMs,
+        progressMs,
+        idleMainLoop,
+        mainLoop,
+        sqliteMaxMs: Object.fromEntries(
+          Object.entries(sqlite).map(([operation, samples]) => [
+            operation,
+            Math.max(0, ...samples),
+          ]),
+        ),
+      }),
+    ).toBeLessThanOrEqual(200);
   } finally {
     await app.close();
   }
