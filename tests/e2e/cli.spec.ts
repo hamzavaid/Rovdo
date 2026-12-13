@@ -27,7 +27,11 @@ setTimeout(()=>console.log(JSON.stringify({type:'result',is_error:false,result:t
 });`;
     await writeFile(entry, script);
     if (process.platform === 'win32') await writeFile(join(bin, `${kind}.cmd`), '@echo off\n');
-    else await writeFile(join(bin, kind), script, { mode: 0o755 });
+    else {
+      // The extensionless launcher runs CommonJS even beneath Rovdo's ESM package root.
+      await writeFile(join(bin, 'package.json'), '{"type":"commonjs"}\n');
+      await writeFile(join(bin, kind), script, { mode: 0o755 });
+    }
     const env = Object.fromEntries(
       Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined),
     );

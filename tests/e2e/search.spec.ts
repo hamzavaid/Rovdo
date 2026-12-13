@@ -69,6 +69,7 @@ test('filters and pages cached jobs, saves searches, tracks feedback and compare
   });
   try {
     const page = await app.firstWindow();
+    page.setDefaultTimeout(5000);
     await page.getByRole('button', { name: 'Jobs', exact: true }).click();
     const nav = page.getByRole('navigation', { name: 'Jobs views' });
     await expect(nav.getByRole('button')).toHaveCount(5);
