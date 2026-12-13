@@ -1,6 +1,6 @@
 /** Public archive indexes provide company leads only. Live ATS reads establish availability. */
 import { feedFromUrl } from './directory';
-import { canonicalUrl } from './index';
+import { canonicalUrl } from './ats';
 import { readCommonCrawlIndex } from './common-crawl-index';
 import type { DiscoveryRead, DiscoveryPage } from './global-adapters';
 import { DiscoveryHttpError } from './global-adapters';

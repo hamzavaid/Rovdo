@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { CareerStore } from './career';
-import { BUILTIN_RANKINGS } from '@rovdo/career';
+import { BUILTIN_RANKINGS, rankWithProfile } from '@rovdo/career';
 import { sampleCandidate, sampleJob, AS_OF } from '../../../tests/fixtures/ranking-v2';
 const search = {
   query: '',
@@ -239,6 +239,60 @@ it('reuses an unchanged search on polling and invalidates it after job writes', 
     store.batch(source, [job], store.sources()[0]!.state, 'second', false, 2);
     await store.rankedPageAsync(rows(), profile, config, AS_OF, search, 200, true);
     expect(scans).toBe(1);
+  } finally {
+    store.close();
+  }
+});
+
+it('publishes stored rows without scores and discards a stale compute batch before writing cache rows', async () => {
+  const store = new CareerStore(':memory:');
+  try {
+    const source = store.globalSource('worker', 'Fixture', 'https://careers.example');
+    const job = {
+      ...sampleJob(),
+      provenance: [
+        {
+          sourceId: source.id,
+          sourceKey: '1',
+          url: 'https://jobs.example.com/1',
+          collectedAt: 1,
+          rawSha256: 'a'.repeat(64),
+          fields: {},
+        },
+      ],
+    };
+    store.batch(source, [job], store.source(source.id)!.state, 'fixture', false, 1);
+    const profile = sampleCandidate();
+    const config = BUILTIN_RANKINGS[1]!;
+    const rows = [{ job: store.job(job.id), bm25Raw: 0 }];
+    const read = () => store.rankedPageAsync(rows, profile, config, AS_OF, search, 0, true);
+    expect((await read()).pending).toBe(1);
+    expect(store.pendingRankedJobs(search).map((item) => item.id)).toEqual([job.id]);
+    let current = true;
+    await store.completeRanking(
+      profile,
+      config,
+      AS_OF,
+      async (batch) => {
+        current = false;
+        return rankWithProfile(batch, profile, config, AS_OF);
+      },
+      () => current,
+    );
+    expect(store.cacheStats.misses).toBe(0);
+    current = true;
+    const expected = rankWithProfile(rows, profile, config, AS_OF);
+    await store.completeRanking(
+      profile,
+      config,
+      AS_OF,
+      async () => expected,
+      () => current,
+    );
+    expect((await read()).matches.map((match) => match.score)).toEqual(
+      expected.map((match) => match.score),
+    );
+    expect((await read()).pending).toBe(0);
   } finally {
     store.close();
   }

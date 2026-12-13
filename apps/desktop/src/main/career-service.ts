@@ -3,6 +3,7 @@ import {
   CompanyDiscoveryScheduler,
   inferCollectionScope,
 } from '@rovdo/job-discovery';
+import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { canonicalUrl } from '@rovdo/job-sources';
 /**
  * Validates career IPC commands and coordinates local profile, job and source operations.
@@ -18,6 +19,8 @@ import {
 import {
   CareerCommandSchema,
   CareerResultSchema,
+  DiscoveryStatusRequestSchema,
+  DiscoveryStatusSchema,
   JobSearchSchema,
   JOB_SOURCE_IDS,
 } from '@rovdo/shared';
@@ -26,6 +29,7 @@ import type { CareerStore } from '@rovdo/storage';
 import { discoverEmployers, refreshEmployers } from '@rovdo/job-discovery';
 import type { DiscoveryEngine } from '@rovdo/job-discovery';
 import { isTrustedFrame } from './security';
+import type { CareerComputeClient } from './career-compute-client';
 
 const defaultSearch: JobSearch = {
   query: '',
@@ -43,15 +47,27 @@ export function createCareerService(
   openJob: (url: string) => Promise<void> = async () => {
     throw new Error('OPEN_UNAVAILABLE');
   },
+  compute?: CareerComputeClient,
+  discoveryCompute?: NonNullable<ConstructorParameters<typeof GlobalDiscoveryEngine>[1]>['compute'],
 ) {
   const companies = new CompanyDiscoveryScheduler(store, {
+    ...(discoveryCompute ? { compute: discoveryCompute } : {}),
     automaticStart: () => process.env.ROVDO_OFFLINE_FIXTURES !== '1',
   });
   const controller = new AbortController();
   let discovering: Promise<void> | null = null;
   let reviewing = false;
   let pendingReview: Promise<void> | null = null;
-  async function readView(input: JobSearch = defaultSearch, summary = false) {
+  let ranking: { key: string; controller: AbortController; work: Promise<void> } | undefined;
+  let retryRanking = false;
+  let metadata: Promise<void> | undefined;
+  async function readView(
+    input: JobSearch = defaultSearch,
+    summary = false,
+    signal?: AbortSignal,
+    compact = false,
+    preview = false,
+  ) {
     const search = JobSearchSchema.parse(input);
     const profile = store.profile();
     const inferred = inferCollectionScope(profile);
@@ -65,7 +81,7 @@ export function createCareerService(
     if (!config) throw new Error('RANKING_NOT_FOUND');
     const candidate = profile ?? emptyProfile();
     const asOf = new Date().toISOString().slice(0, 10);
-    const jobRun = global.view().run;
+    const jobRun = store.global.currentRun('jobs');
     const hadRanking = jobRun
       ? store.global.events(jobRun.id).some((e) => e.stage === 'rank' && e.status === 'complete')
       : false;
@@ -74,18 +90,91 @@ export function createCareerService(
       store.global.event(jobRun.id, 'eligibility', 'running');
       store.global.event(jobRun.id, 'rank', 'running');
     }
-    if (!summary) await store.refreshSearchMetadata();
-    const page = summary
-      ? { matches: [], total: 0, pending: 0 }
-      : await store.rankedPageAsync(
-          store.iterateFiltered({ ...search, query: expandSearch(search.query) }),
-          candidate,
-          config,
-          asOf,
-          search,
-          200,
-          true,
-        );
+    if (!summary && !compute) await store.refreshSearchMetadata();
+    if (!summary && compute && !metadata)
+      metadata = yieldTurn()
+        .then(() =>
+          store.refreshSearchMetadata(async (rows) => {
+            const reply = await compute.run({ op: 'metadata', rows }, controller.signal);
+            if (reply.op !== 'metadata') throw new Error('COMPUTE_RETRY');
+            return reply.requirements;
+          }, controller.signal),
+        )
+        .catch(() => {})
+        .finally(() => {
+          metadata = undefined;
+        });
+    const initial =
+      preview && compute && !summary
+        ? store.previewRankedJobs(
+            { ...search, query: expandSearch(search.query) },
+            candidate,
+            config,
+            asOf,
+          )
+        : undefined;
+    const page =
+      initial ??
+      (summary
+        ? { matches: [], total: 0, pending: 0 }
+        : await store.rankedPageAsync(
+            store.iterateFiltered({ ...search, query: expandSearch(search.query) }),
+            candidate,
+            config,
+            asOf,
+            search,
+            compute ? 0 : 200,
+            true,
+            signal,
+          ));
+    if (signal?.aborted) throw new Error('CANCELED');
+    if (!initial && !summary && compute && page.pending && !ranking) {
+      const batch = new AbortController();
+      const key = fingerprint([search, candidate, config, asOf, store.collectionScope()?.revision]);
+      const current = () =>
+        !batch.signal.aborted &&
+        key ===
+          fingerprint([
+            search,
+            store.profile() ?? emptyProfile(),
+            store.rankings().find((p) => p.id === (search.rankingId ?? store.defaultRanking())),
+            new Date().toISOString().slice(0, 10),
+            store.collectionScope()?.revision,
+          ]);
+      const work = yieldTurn()
+        .then(() =>
+          store.completeRanking(
+            candidate,
+            config,
+            asOf,
+            async (rows) => {
+              const outbound = {
+                ...candidate,
+                facts: candidate.facts.filter(
+                  (fact) => !['name', 'email', 'phone', 'link'].includes(fact.field),
+                ),
+              };
+              const result = await compute.run(
+                { op: 'rank', profile: outbound, config, rows, asOf },
+                batch.signal,
+              );
+              if (result.op !== 'rank') throw new Error('COMPUTE_RETRY');
+              return result.matches;
+            },
+            current,
+          ),
+        )
+        .then(() => {
+          if (current()) retryRanking = false;
+        })
+        .catch(() => {
+          if (current()) retryRanking = true;
+        })
+        .finally(() => {
+          if (ranking?.controller === batch) ranking = undefined;
+        });
+      ranking = { key: fingerprint(search), controller: batch, work };
+    }
     const visible = page.matches;
     if (
       !summary &&
@@ -101,7 +190,7 @@ export function createCareerService(
       store.global.event(jobRun.id, 'rank', page.pending ? 'partial' : 'complete', page.total);
     }
     const totalJobs = store.jobCount();
-    const discovery = global.view();
+    const discovery = initial ? undefined : global.view();
     const choices = store.rankingJobChoices();
     return {
       collectionScope: store.collectionScope(),
@@ -112,22 +201,37 @@ export function createCareerService(
       ...(store.setting('job-collection-defaults-v1')
         ? { collectionDefaults: JSON.parse(store.setting('job-collection-defaults-v1')!) }
         : {}),
-      companyDiscovery: companies.engine.view(),
-      companyPage: store.global.companyPage(),
-      starterDirectoryPage: store.starterDirectoryPage({}),
+      ...(!compact
+        ? {
+            companyDiscovery: companies.engine.view(),
+            companyPage: store.global.companyPage(),
+            starterDirectoryPage: store.starterDirectoryPage({}),
+          }
+        : {}),
       automaticCompanyDiscovery: store.setting('automatic-company-discovery') !== 'false',
       requests: [] as ReturnType<typeof store.global.requests>['rows'],
       requestTotal: 0,
       profile,
       sources,
       matches: visible,
+      ...(initial
+        ? { unrankedJobs: initial.jobs, rankingPreparing: true }
+        : !summary && compute && page.pending && !visible.length
+          ? { unrankedJobs: store.pendingRankedJobs(search) }
+          : {}),
+      ...(!summary && compute && page.pending && retryRanking ? { rankingRetry: true } : {}),
       matchedCount: page.total,
       rankingPending: page.pending,
-      discovery: {
-        ...discovery,
-        filtered: !summary && discovery.run ? store.discoveryFiltered(discovery.run.id, search) : 0,
-      },
-      directory: store.directory(),
+      ...(discovery
+        ? {
+            discovery: {
+              ...discovery,
+              filtered:
+                !summary && discovery.run ? store.discoveryFiltered(discovery.run.id, search) : 0,
+            },
+          }
+        : {}),
+      directory: compact ? [] : store.directory(),
       rankingProfiles: store.rankings(),
       savedSearches: store.savedSearches(),
       markers: store.markers(),
@@ -158,18 +262,36 @@ export function createCareerService(
               : ('ZERO_MATCHES' as const),
     };
   }
-  let viewQueue: Promise<void> = Promise.resolve();
-  async function view(input: JobSearch = defaultSearch, summary = false) {
+  let viewWork: Promise<void> | undefined;
+  let latestView: AbortController | undefined;
+  async function view(
+    input: JobSearch = defaultSearch,
+    summary = false,
+    compact = false,
+    preview = false,
+  ) {
     if (summary) return readView(input, true);
-    const previous = viewQueue;
+    const request = new AbortController();
+    if (compute) {
+      latestView?.abort();
+      latestView = request;
+      if (ranking && ranking.key !== fingerprint(JobSearchSchema.parse(input))) {
+        ranking.controller.abort();
+        ranking = undefined;
+      }
+    }
+    // All waiting requests share the same completion. Superseded filters never acquire the
+    // scratch table or form a chain that later requests must drain one by one.
+    while (viewWork && !request.signal.aborted) await viewWork;
+    request.signal.throwIfAborted();
     let release!: () => void;
-    viewQueue = new Promise((resolve) => {
+    viewWork = new Promise((resolve) => {
       release = resolve;
     });
-    await previous;
     try {
-      return await readView(input);
+      return await readView(input, false, request.signal, compact, preview);
     } finally {
+      viewWork = undefined;
       release();
     }
   }
@@ -181,7 +303,7 @@ export function createCareerService(
       if (!store.collectionScope() && inferred) store.saveCollectionScope(inferred);
       const scope = store.collectionScope();
       if (scope && process.env.ROVDO_OFFLINE_FIXTURES !== '1') {
-        const latest = global.view().run;
+        const latest = store.global.currentRun('jobs');
         const changed = latest?.collectionScope?.revision !== scope.revision;
         if (
           (!latest ||
@@ -197,6 +319,23 @@ export function createCareerService(
       // Explicitly started work advances even when fixture mode disables automatic startup.
       const results = await Promise.allSettled([global.tick(), companies.tick()]);
       for (const result of results) if (result.status === 'rejected') throw result.reason;
+    },
+    status(input: unknown, sender: { url: string; isMainFrame: boolean; ownsWindow: boolean }) {
+      if (!sender.ownsWindow || !isTrustedFrame(sender.url, sender.isMainFrame))
+        throw new Error('IPC_FORBIDDEN');
+      if (!DiscoveryStatusRequestSchema.safeParse(input).success)
+        throw new Error('VALIDATION_ERROR');
+      const snapshot = (lane: 'jobs' | 'companies') => {
+        const run = store.global.currentRun(lane);
+        return {
+          run: run ? { id: run.id, status: run.status } : null,
+          progress: store.global.progress(run),
+        };
+      };
+      return DiscoveryStatusSchema.parse({
+        jobs: snapshot('jobs'),
+        companies: snapshot('companies'),
+      });
     },
     async command(
       input: unknown,
@@ -334,6 +473,8 @@ export function createCareerService(
         const current = await view(
           cmd.op === 'view' ? cmd.search : defaultSearch,
           cmd.op !== 'view' || cmd.summary === true,
+          cmd.op === 'view' && cmd.compact === true,
+          cmd.op === 'view' && cmd.preview === true,
         );
         if (cmd.op === 'companyPage') current.companyPage = store.global.companyPage(cmd.query);
         if (cmd.op === 'starterDirectoryPage')
@@ -380,12 +521,18 @@ export function createCareerService(
     },
     async shutdown() {
       controller.abort();
+      latestView?.abort();
+      const active = ranking;
+      active?.controller.abort();
       await Promise.all([
+        active?.work,
+        metadata,
+        compute?.close(),
         pendingReview?.catch(() => {}),
         discovering?.catch(() => {}),
         global.shutdown(),
         companies.shutdown(),
-        viewQueue.catch(() => {}),
+        viewWork,
       ]);
     },
   };

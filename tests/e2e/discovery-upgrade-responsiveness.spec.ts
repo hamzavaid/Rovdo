@@ -133,8 +133,14 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
     ).toBeVisible();
     const cachedStart = performance.now();
     await page.getByRole('button', { name: 'Jobs', exact: true }).click();
+    const clickMs = performance.now() - cachedStart;
     await expect(page.locator('.job-card').first()).toBeVisible({ timeout: 1000 });
-    expect(performance.now() - cachedStart).toBeLessThanOrEqual(1000);
+    const cachedMs = performance.now() - cachedStart;
+    await test.info().attach('cached-results-latency', {
+      body: JSON.stringify({ cachedMs, clickMs }),
+      contentType: 'application/json',
+    });
+    expect(cachedMs).toBeLessThanOrEqual(1000);
 
     await page.evaluate(() => {
       const samples: number[] = [];
@@ -160,11 +166,23 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
       const { monitorEventLoopDelay } = process.getBuiltinModule('node:perf_hooks');
       const delay = monitorEventLoopDelay({ resolution: 10 });
       delay.enable();
+      const sql = {
+        transaction: [] as number[],
+        'ranked-page': [] as number[],
+        metadata: [] as number[],
+      };
+      const { channel } = process.getBuiltinModule('node:diagnostics_channel');
+      channel('rovdo.career.sqlite').subscribe((event) => {
+        const { operation, ms } = event as { operation: keyof typeof sql; ms: number };
+        sql[operation].push(ms);
+      });
       (
         globalThis as typeof globalThis & {
           discoveryUpgradeDelay: ReturnType<typeof import('node:perf_hooks').monitorEventLoopDelay>;
+          discoveryUpgradeSql: typeof sql;
         }
       ).discoveryUpgradeDelay = delay;
+      Object.assign(globalThis, { discoveryUpgradeSql: sql });
     });
     const started = await page.evaluate(() =>
       window.rovdo!.careerCommand({
@@ -226,33 +244,18 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
     const progressStart = performance.now();
     await expect
       .poll(
-        async () => {
-          const result = await page.evaluate(() =>
-            window.rovdo!.careerCommand({
-              op: 'view',
-              summary: true,
-              search: {
-                query: '',
-                company: '',
-                workMode: 'all',
-                savedOnly: false,
-                includeExcluded: false,
-              },
-            }),
-          );
-          if (!result.ok) return 0;
-          const discovery = result.view.discovery as typeof result.view.discovery & {
-            progress?: { jobsAdded: number };
-          };
-          return discovery?.progress?.jobsAdded ?? 0;
-        },
+        () =>
+          page.evaluate(
+            async () => (await window.rovdo!.discoveryStatus()).jobs.progress?.jobsAdded ?? 0,
+          ),
         { timeout: 2000 },
       )
       .toBeGreaterThan(0);
     await expect(
       page.getByRole('region', { name: 'Discovery progress', exact: true }),
     ).toContainText(/\d+ new jobs/i, { timeout: 2000 });
-    expect(performance.now() - progressStart).toBeLessThanOrEqual(2000);
+    const progressMs = performance.now() - progressStart;
+    expect(progressMs).toBeLessThanOrEqual(2000);
     await page.getByLabel('Search within results', { exact: true }).fill('');
     await page.getByLabel('Results per page').selectOption('50');
     await page.mouse.move(600, 500);
@@ -264,7 +267,14 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
     await expect(
       page.getByRole('heading', { name: 'Backend Engineer Newly Collected 0', exact: true }),
     ).toBeVisible({ timeout: 15000 });
+    const freshCard = page.locator('.job-card').filter({
+      has: page.getByRole('heading', { name: 'Backend Engineer Newly Collected 0', exact: true }),
+    });
+    await expect(freshCard.locator('.job-score > strong')).toBeVisible({
+      timeout: 15000,
+    });
     expect(performance.now() - freshStart).toBeLessThanOrEqual(15000);
+    const freshMs = performance.now() - freshStart;
     const collecting = await page.evaluate(() =>
       window.rovdo!.careerCommand({
         op: 'view',
@@ -291,7 +301,8 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
       runId,
     );
     expect(canceled.ok && canceled.view.discovery!.run!.status).toBe('canceled');
-    expect(performance.now() - cancelStart).toBeLessThanOrEqual(1000);
+    const cancelMs = performance.now() - cancelStart;
+    expect(cancelMs).toBeLessThanOrEqual(1000);
     expect(
       await app.evaluate(
         () =>
@@ -312,8 +323,7 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
     });
     expect(latency.samples.length).toBeGreaterThanOrEqual(10);
     const sorted = [...latency.samples].sort((a, b) => a - b);
-    expect(sorted[Math.ceil(sorted.length * 0.95) - 1]).toBeLessThanOrEqual(100);
-    expect(Math.max(0, ...latency.longTasks)).toBeLessThanOrEqual(200);
+    const inputP95Ms = sorted[Math.ceil(sorted.length * 0.95) - 1]!;
     const mainLoop = await app.evaluate(() => {
       const delay = (
         globalThis as typeof globalThis & {
@@ -323,12 +333,28 @@ test('keeps cached results, input, navigation, scrolling and cancellation respon
       delay.disable();
       return { count: delay.count, maximumMs: delay.max / 1_000_000 };
     });
-    expect(mainLoop.count).toBeGreaterThan(0);
-    expect(mainLoop.maximumMs).toBeLessThanOrEqual(200);
+    const sqlite = await app.evaluate(
+      () =>
+        (globalThis as typeof globalThis & { discoveryUpgradeSql: Record<string, number[]> })
+          .discoveryUpgradeSql,
+    );
     await test.info().attach('controlled-collection-latency', {
-      body: JSON.stringify({ renderer: latency, mainLoop }),
+      body: JSON.stringify({
+        cachedMs,
+        freshMs,
+        progressMs,
+        cancelMs,
+        inputP95Ms,
+        renderer: latency,
+        mainLoop,
+        sqlite,
+      }),
       contentType: 'application/json',
     });
+    expect(inputP95Ms).toBeLessThanOrEqual(100);
+    expect(Math.max(0, ...latency.longTasks)).toBeLessThanOrEqual(200);
+    expect(mainLoop.count).toBeGreaterThan(0);
+    expect(mainLoop.maximumMs).toBeLessThanOrEqual(200);
   } finally {
     await app.close();
   }

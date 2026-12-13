@@ -1,6 +1,12 @@
 /** Five task-focused pages over existing validated IPC; collection never runs on filter changes. */
 import { useEffect, useRef, useState } from 'react';
-import type { CareerCommand, CareerViewSchema, JobSearch, SettingsView } from '@rovdo/shared';
+import type {
+  CareerCommand,
+  CareerViewSchema,
+  DiscoveryStatus,
+  JobSearch,
+  SettingsView,
+} from '@rovdo/shared';
 import type { z } from 'zod';
 import { JobCard } from './JobCard';
 import { JobsFilters } from './JobsFilters';
@@ -26,6 +32,7 @@ export function JobsWorkspace({
 }) {
   const [page, setPage] = useState<Page>(initialSavedOnly ? 'saved' : 'find'),
     [view, setView] = useState<View | null>(null),
+    [status, setStatus] = useState<DiscoveryStatus>(),
     [find, setFind] = useState<JobSearch>({ ...initialJobSearch }),
     [saved, setSaved] = useState<JobSearch>({ ...initialJobSearch, savedOnly: true }),
     [error, setError] = useState(''),
@@ -38,8 +45,16 @@ export function JobsWorkspace({
     [review, setReview] = useState('');
   const { pending: busy, run } = useActionState();
   const search = page === 'saved' ? saved : find;
-  const ref = useRef({ search, page });
-  ref.current = { search, page };
+  const ref = useRef({ search, page, active: false, loaded: false });
+  ref.current = {
+    search,
+    page,
+    loaded: !!view,
+    active:
+      !!view?.rankingPreparing ||
+      !!view?.rankingPending ||
+      view?.discovery?.run?.status === 'running',
+  };
   const revision = useRef(0),
     pending = useRef(false);
   const defaultsLoaded = useRef(false);
@@ -53,6 +68,8 @@ export function JobsWorkspace({
         op: 'view',
         search: current.search,
         summary: !['find', 'saved'].includes(current.page),
+        compact: ['find', 'saved'].includes(current.page),
+        preview: !current.loaded,
       });
       if (stamp !== revision.current) return;
       if (r.ok && !defaultsLoaded.current) {
@@ -72,9 +89,10 @@ export function JobsWorkspace({
         }));
       else setError(r.code);
     } catch {
-      setError('Unable to load jobs. Your cached records are preserved.');
+      if (stamp === revision.current)
+        setError('Unable to load jobs. Your cached records are preserved.');
     } finally {
-      pending.current = false;
+      if (stamp === revision.current) pending.current = false;
     }
   }
   const resultKey = JSON.stringify({ ...search, discovery: undefined });
@@ -96,17 +114,61 @@ export function JobsWorkspace({
     return () => clearTimeout(timer);
   }, [collectionKey]);
   useEffect(() => {
-    const timer = setTimeout(() => void refresh(), 200);
+    const timer = setTimeout(() => void refresh(), view ? 200 : 0);
     return () => {
       clearTimeout(timer);
       revision.current++;
     };
   }, [resultKey, page]);
   useEffect(() => {
-    const timer = setInterval(() => void refresh(true), 3000);
+    let last = 0;
+    const timer = setInterval(() => {
+      if (ref.current.active || Date.now() - last >= 2800) {
+        last = Date.now();
+        void refresh(true);
+      }
+    }, 700);
     return () => {
       clearInterval(timer);
       revision.current++;
+    };
+  }, []);
+  useEffect(() => {
+    const read = window.rovdo?.discoveryStatus;
+    if (!read) return;
+    let mounted = true;
+    let inFlight = false;
+    async function refreshStatus() {
+      if (!read || inFlight) return;
+      inFlight = true;
+      try {
+        const next = await read();
+        if (mounted)
+          setStatus((old) => {
+            if (!old) return next;
+            const latest = (lane: keyof DiscoveryStatus) => {
+              const previous = old[lane];
+              const current = next[lane];
+              return previous.run?.id !== current.run?.id ||
+                (current.progress?.sequence ?? -1) > (previous.progress?.sequence ?? -1)
+                ? current
+                : previous;
+            };
+            const jobs = latest('jobs'),
+              companies = latest('companies');
+            return jobs === old.jobs && companies === old.companies ? old : { jobs, companies };
+          });
+      } catch {
+        // Old desktop builds and transient IPC failures retain the last accepted snapshot.
+      } finally {
+        inFlight = false;
+      }
+    }
+    void refreshStatus();
+    const timer = setInterval(() => void refreshStatus(), 750);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
     };
   }, []);
   const previousDestination = useRef(initialSavedOnly);
@@ -252,6 +314,7 @@ export function JobsWorkspace({
       {error && <p role="alert">{error}</p>}
       {page === 'find' &&
         view &&
+        !view.rankingPreparing &&
         view.collectionScope === null &&
         !view.collectionScopePromptDismissed && (
           <ProfileDialog
@@ -422,6 +485,7 @@ export function JobsWorkspace({
               <PipelineActivity
                 view={view?.discovery}
                 lane="jobs"
+                status={status?.jobs}
                 command={command}
                 busy={busy}
                 onHealth={() => setPage('scope')}
@@ -444,9 +508,13 @@ export function JobsWorkspace({
                   <h2>
                     {count} {page === 'saved' ? 'saved jobs' : 'matching jobs'}
                   </h2>
-                  {!!view?.rankingPending && (
+                  {(view?.rankingPreparing || !!view?.rankingPending) && (
                     <p className="help-text" role="status">
-                      Matching {view.rankingPending} remaining jobs…
+                      {view.rankingPreparing
+                        ? 'Preparing ranked results…'
+                        : view.rankingRetry
+                          ? 'Matching was interrupted. Retrying…'
+                          : `Matching ${view.rankingPending} remaining jobs…`}
                     </p>
                   )}
                 </div>
@@ -499,7 +567,7 @@ export function JobsWorkspace({
               </div>
               {!view ? (
                 <p role="status">Loading indexed jobs…</p>
-              ) : !count && !view.rankingPending ? (
+              ) : !count && !view.rankingPending && !view.rankingPreparing ? (
                 <section className="surface-card empty-state">
                   <h2>No matching jobs</h2>
                   <p>
@@ -514,6 +582,15 @@ export function JobsWorkspace({
                 </section>
               ) : (
                 <div className="job-results">
+                  {view.unrankedJobs?.map((job) => (
+                    <article className="job-card job-card-v2" key={job.id}>
+                      <h2>{job.title}</h2>
+                      <p>
+                        {job.company} · {job.location || 'Location unknown'}
+                      </p>
+                      <small>Match pending</small>
+                    </article>
+                  ))}
                   {view.matches.map((m) => (
                     <JobCard
                       key={m.job.id}
@@ -569,9 +646,18 @@ export function JobsWorkspace({
       )}
       {page === 'ranking' && <JobsRanking view={view} onChanged={() => void refresh()} />}
       {page === 'scope' && (
-        <JobsScope view={view} search={find} onChange={setFind} command={command} busy={busy} />
+        <JobsScope
+          view={view}
+          status={status?.jobs}
+          search={find}
+          onChange={setFind}
+          command={command}
+          busy={busy}
+        />
       )}
-      {page === 'companies' && <CompaniesWorkspace view={view} command={command} busy={busy} />}
+      {page === 'companies' && (
+        <CompaniesWorkspace view={view} status={status?.companies} command={command} busy={busy} />
+      )}
       {filters && (
         <JobsFilters
           companySuggestions={view?.rankingJobs?.map((j) => j.company) ?? []}

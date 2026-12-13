@@ -1,9 +1,44 @@
 # Implementation mismatches
 
 Verification status: Partial
-Last reviewed: 2026-11-29
+Last reviewed: 2026-12-12
 
 The scope and starter directory implementations have focused verification. The supplied directory replaces the reference-set union requirement for the current #3 task. This is not an exhaustive implementation or security audit. Historical delivery reports remain dated evidence.
+
+## Discovery responsiveness and outcome progress for #6 and #7 (2026-12-12)
+
+Rank batches, public feed decoding, ATS normalization and search-metadata extraction
+run through a bounded, validated worker. SQLite and source authorization stay in
+Electron main. The Jobs view shows stored postings during the first ranking pass
+and publishes scores as batches commit. Filter changes cancel superseded ranking
+work. The collection-country prompt waits for the initial preview to settle, leaving
+immediate navigation to Ranking Methods available. Startup uses smaller directory
+transactions and gives timers more time between batches during active collection. [Ticket #6](https://github.com/hamzavaid/Rovdo/issues/6)
+
+The discovery status IPC reads per-run outcomes independently of job search.
+Jobs added, jobs updated, employer checks and unchanged checks are recorded with
+the state they describe. Replayed ingestion preserves the counters after a restart.
+Historical runs without an outcome record show unavailable counts. Technical stages
+and source health remain available from the collection views. [Ticket #7](https://github.com/hamzavaid/Rovdo/issues/7)
+
+The final `npm run check` exited 0 on Windows with Node 24.11.1 and npm 11.6.2.
+Formatting, lint, type checking and the build passed. Unit and integration tests
+reported 677 passes and eight skips. Electron reported 25 passes and one opt-in
+skip. The collection-country restart and background archive outage scenarios passed.
+
+Two additional loaded trials passed on an Intel Core i5-6600K with 240 stored jobs
+and a 1,200-record feed. First stored cards appeared in 232?277 ms, newly scored
+results in 4.10?4.15 s, progress in 118?119 ms and cancellation in 127?133 ms.
+Input p95 was 20.8?20.9 ms and the worst observed main-loop delay was 129 ms.
+The renderer recorded no long tasks. SQLite transaction p95 was 13.8?15.3 ms
+with a 41.2 ms maximum. Earlier startup measurements, including a 202 ms delay
+before pacing was adjusted, are preserved alongside final distributions in the
+ignored discovery upgrade metrics artifact. These results cover synthetic Windows
+fixtures.
+
+The separate high-severity audit exited 1 on the existing transitive
+`cross-spawn` critical advisory and reported nine moderate advisories. The audit
+remains a release blocker.
 
 ## Discovery dispatcher for #5 (2026-11-29)
 

@@ -50,6 +50,59 @@ export class DiscoveryStore extends DiscoveryTelemetry {
  CREATE TABLE IF NOT EXISTS discovery_response(url TEXT PRIMARY KEY,json TEXT NOT NULL,expires INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS discovery_failure_expiry ON discovery_failure(expires);
  CREATE INDEX IF NOT EXISTS discovery_response_expiry ON discovery_response(expires);
+ -- Progress starts at installation; historical queue state is preserved without inferred counts.
+ CREATE TABLE IF NOT EXISTS discovery_progress(
+   run_id TEXT PRIMARY KEY REFERENCES discovery_run(id),
+   sequence INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL DEFAULT 0, activity INTEGER,
+   checked INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL DEFAULT 0,
+   jobs_added INTEGER NOT NULL DEFAULT 0, jobs_updated INTEGER NOT NULL DEFAULT 0,
+   unchanged INTEGER NOT NULL DEFAULT 0
+ );
+ CREATE INDEX IF NOT EXISTS discovery_progress_sequence ON discovery_progress(sequence DESC);
+ CREATE TABLE IF NOT EXISTS discovery_outcome(
+   run_id TEXT NOT NULL REFERENCES discovery_run(id), kind TEXT NOT NULL, identity TEXT NOT NULL,
+   PRIMARY KEY(run_id,kind,identity)
+ );
+ CREATE TABLE IF NOT EXISTS discovery_changed_check(
+   run_id TEXT NOT NULL REFERENCES discovery_run(id), check_id TEXT NOT NULL,
+   PRIMARY KEY(run_id,check_id)
+ );
+ CREATE INDEX IF NOT EXISTS discovery_status_run ON discovery_run(
+   COALESCE(json_extract(json,'$.lane'),'jobs'),json_extract(json,'$.status')
+ );
+ CREATE INDEX IF NOT EXISTS discovery_waiting ON discovery_task(run_id,status,next_at)
+   WHERE json_extract(json,'$.error') IS NOT NULL AND status IN ('pending','blocked');
+ CREATE TRIGGER IF NOT EXISTS discovery_progress_run_insert AFTER INSERT ON discovery_run BEGIN
+   INSERT INTO discovery_progress(run_id,sequence,at)
+     VALUES(NEW.id,COALESCE((SELECT MAX(sequence) FROM discovery_progress),0)+1,
+       CAST(unixepoch('subsec') * 1000 AS INTEGER));
+ END;
+ CREATE TRIGGER IF NOT EXISTS discovery_progress_run_update AFTER UPDATE OF json ON discovery_run
+   WHEN json_extract(OLD.json,'$.status') IS NOT json_extract(NEW.json,'$.status')
+   BEGIN
+     UPDATE discovery_progress SET sequence=(SELECT MAX(sequence)+1 FROM discovery_progress),
+       at=MAX(at,CAST(unixepoch('subsec') * 1000 AS INTEGER)) WHERE run_id=NEW.id;
+   END;
+ CREATE TRIGGER IF NOT EXISTS discovery_progress_task_update AFTER UPDATE ON discovery_task
+   WHEN (json_extract(OLD.json,'$.error') IS NOT NULL OR json_extract(NEW.json,'$.error') IS NOT NULL)
+     AND (OLD.status IS NOT NEW.status OR OLD.next_at IS NOT NEW.next_at
+       OR json_extract(OLD.json,'$.error') IS NOT json_extract(NEW.json,'$.error'))
+   BEGIN
+     UPDATE discovery_progress SET sequence=(SELECT MAX(sequence)+1 FROM discovery_progress),
+       at=MAX(at,CAST(unixepoch('subsec') * 1000 AS INTEGER)) WHERE run_id=NEW.run_id;
+   END;
+ CREATE TRIGGER IF NOT EXISTS discovery_progress_outcome AFTER INSERT ON discovery_outcome BEGIN
+   INSERT INTO discovery_progress(run_id) VALUES(NEW.run_id) ON CONFLICT DO NOTHING;
+   UPDATE discovery_progress SET
+     sequence=(SELECT MAX(sequence)+1 FROM discovery_progress),
+     at=MAX(at,CAST(unixepoch('subsec') * 1000 AS INTEGER)),
+     activity=MAX(COALESCE(activity,0),CAST(unixepoch('subsec') * 1000 AS INTEGER)),
+     checked=checked+(NEW.kind='employer-checked'), added=added+(NEW.kind='employer-added'),
+     jobs_added=jobs_added+(NEW.kind='job-added'), jobs_updated=jobs_updated+(NEW.kind='job-updated'),
+     unchanged=unchanged+(NEW.kind='unchanged')
+   WHERE run_id=NEW.run_id;
+ END;
+
  `);
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_source'").get())
       db.exec(
@@ -396,9 +449,13 @@ export class DiscoveryStore extends DiscoveryTelemetry {
     const enabled =
       "COALESCE(json_extract(b.json,'$.enabled'),1)=1 AND json_extract(b.json,'$.retiredAt') IS NULL";
     const due = `${enabled} AND i.validated_at IS NOT NULL AND COALESCE(json_extract(b.json,'$.nextRefresh'),0)<=${Date.now()}`;
-    const clauses = ["(i.company LIKE ? ESCAPE '\\' OR i.tenant LIKE ? ESCAPE '\\')"];
-    const term = '%' + q.query.replace(/[\\%_]/g, '\\$&') + '%';
-    const values: (number | string)[] = [term, term];
+    const clauses: string[] = [];
+    const values: (number | string)[] = [];
+    if (q.query) {
+      const term = '%' + q.query.replace(/[\\%_]/g, '\\$&') + '%';
+      clauses.push("(i.company LIKE ? ESCAPE '\\' OR i.tenant LIKE ? ESCAPE '\\')");
+      values.push(term, term);
+    }
     if (q.provider !== 'all') {
       clauses.push('i.ats=?');
       values.push(q.provider);
@@ -407,7 +464,7 @@ export class DiscoveryStore extends DiscoveryTelemetry {
     if (q.status === 'disabled') clauses.push(`NOT (${enabled})`);
     if (q.status === 'due') clauses.push(due);
     if (q.status === 'pending') clauses.push('i.validated_at IS NULL');
-    const where = ' WHERE ' + clauses.join(' AND ');
+    const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : '';
     const total = Number(this.db.prepare(`SELECT COUNT(*) n ${base}${where}`).get(...values)!.n);
     const rows = this.db
       .prepare(`SELECT i.identity ${base}${where} ORDER BY i.company,i.identity LIMIT ? OFFSET ?`)
@@ -564,6 +621,7 @@ export class DiscoveryStore extends DiscoveryTelemetry {
       etag?: string;
       lastModified?: string;
       nextRefresh?: number;
+      progress?: { runId: string; completeCheck: boolean };
     } = {},
   ) {
     const key = this.boardKey(feed),
@@ -626,6 +684,11 @@ export class DiscoveryStore extends DiscoveryTelemetry {
             .trim(),
           entry.id,
         );
+      if (details.progress) {
+        const { runId, completeCheck } = details.progress;
+        this.employerChecked(runId, key, prior.validatedAt === null);
+        if (completeCheck) this.checkComplete(runId, key);
+      }
       this.db.exec('RELEASE verified_board');
     } catch (error) {
       this.db.exec('ROLLBACK TO verified_board; RELEASE verified_board');
@@ -666,6 +729,22 @@ export class DiscoveryStore extends DiscoveryTelemetry {
         .run(now, count).changes,
     );
     return { responses, failures };
+  }
+  currentRun(lane: 'jobs' | 'companies'): DiscoveryRun | null {
+    const row =
+      this.db
+        .prepare(
+          `SELECT id FROM discovery_run WHERE COALESCE(json_extract(json,'$.lane'),'jobs')=?
+       AND json_extract(json,'$.status')='running' ORDER BY rowid LIMIT 1`,
+        )
+        .get(lane) ??
+      this.db
+        .prepare(
+          `SELECT id FROM discovery_run WHERE COALESCE(json_extract(json,'$.lane'),'jobs')=?
+       ORDER BY rowid DESC LIMIT 1`,
+        )
+        .get(lane);
+    return row ? this.run(String(row.id)) : null;
   }
   saveRun(input: DiscoveryRun) {
     const run = DiscoveryRunSchema.parse({

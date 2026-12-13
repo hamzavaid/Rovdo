@@ -1,6 +1,6 @@
 /**
- * Builds separate renderer, Electron main, isolated preload and profile-worker bundles.
- * Externalize native/runtime dependencies and preserve the worker output when building into the main directory.
+ * Builds separate renderer, Electron main, isolated preload and worker bundles.
+ * Externalize native/runtime dependencies and preserve worker output when building into the main directory.
  */
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
@@ -37,20 +37,21 @@ for (const entry of ['main', 'preload']) {
     },
   });
 }
-await build({
-  configFile: false,
-  root: desktopRoot,
-  resolve: { conditions: ['node', 'module'] },
-  build: {
-    outDir: 'dist/main',
-    emptyOutDir: false,
-    target: 'node22',
-    minify: false,
-    lib: {
-      entry: resolve(desktopRoot, 'src/main/profile-worker.ts'),
-      formats: ['cjs'],
-      fileName: () => 'profile-worker.cjs',
+for (const worker of ['profile-worker', 'career-compute-worker'])
+  await build({
+    configFile: false,
+    root: desktopRoot,
+    resolve: { conditions: ['node', 'module'] },
+    build: {
+      outDir: 'dist/main',
+      emptyOutDir: false,
+      target: 'node22',
+      minify: false,
+      lib: {
+        entry: resolve(desktopRoot, `src/main/${worker}.ts`),
+        formats: ['cjs'],
+        fileName: () => `${worker}.cjs`,
+      },
+      rollupOptions: { external: ['pdf2json', /^node:/] },
     },
-    rollupOptions: { external: ['pdf2json', /^node:/] },
-  },
-});
+  });

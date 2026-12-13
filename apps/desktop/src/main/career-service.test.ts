@@ -91,7 +91,12 @@ describe('career IPC and optional inference', () => {
   it('validates source deletion and only permits the owning trusted renderer', async () => {
     const store = new CareerStore(':memory:');
     store.saveCollectionScope({ version: 1, countries: ['US', 'CA', 'GB', 'DE'], origin: 'user' });
-    store.seedDirectory(EMPLOYERS);
+    store.seedDirectory(
+      EMPLOYERS.map((employer) => ({
+        ...employer,
+        refreshAfter: new Date(Date.now() + 86400000).toISOString(),
+      })),
+    );
     store.enableDirectory();
     const engine = new DiscoveryEngine(store);
     const service = createCareerService(store, engine, async () => {
@@ -121,7 +126,12 @@ describe('career IPC and optional inference', () => {
   it('searches the verified directory without tenant entry and compares cached methods without AI', async () => {
     const store = new CareerStore(':memory:');
     store.saveCollectionScope({ version: 1, countries: ['US', 'CA', 'GB', 'DE'], origin: 'user' });
-    store.seedDirectory(EMPLOYERS);
+    store.seedDirectory(
+      EMPLOYERS.map((employer) => ({
+        ...employer,
+        refreshAfter: new Date(Date.now() + 86400000).toISOString(),
+      })),
+    );
     const engine = new DiscoveryEngine(
       store,
       (s) =>
@@ -543,7 +553,12 @@ it('exports only stored result-page jobs through the native save capability, nev
 it('polls only the selected saved company and keeps global source grants independent', async () => {
   const store = new CareerStore(':memory:');
   store.saveCollectionScope({ version: 1, countries: ['US', 'CA', 'GB', 'DE'], origin: 'user' });
-  store.seedDirectory(EMPLOYERS);
+  store.seedDirectory(
+    EMPLOYERS.map((employer) => ({
+      ...employer,
+      refreshAfter: new Date(Date.now() + 86400000).toISOString(),
+    })),
+  );
   store.enableDirectory();
   const seen: string[] = [];
   const engine = new DiscoveryEngine(
@@ -781,5 +796,24 @@ it('automatically collects installed boards after inferring profile countries wi
     await engine.shutdown();
     store.close();
     vi.unstubAllEnvs();
+  }
+});
+it('reads discovery status through the owning frame without preparing ranked or technical views', async () => {
+  const store = new CareerStore(':memory:');
+  const engine = new DiscoveryEngine(store);
+  const global = new GlobalDiscoveryEngine(store);
+  const service = createCareerService(store, engine, async () => {}, global);
+  const rank = vi.spyOn(store, 'rankedPageAsync');
+  const full = vi.spyOn(global, 'view');
+  try {
+    expect(service.status({}, sender).jobs.progress?.sequence).toBe(0);
+    expect(() => service.status({ unexpected: true }, sender)).toThrow('VALIDATION_ERROR');
+    expect(() => service.status({}, { ...sender, isMainFrame: false })).toThrow('IPC_FORBIDDEN');
+    expect(rank).not.toHaveBeenCalled();
+    expect(full).not.toHaveBeenCalled();
+  } finally {
+    await service.shutdown();
+    await engine.shutdown();
+    store.close();
   }
 });

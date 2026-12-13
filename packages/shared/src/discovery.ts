@@ -283,7 +283,44 @@ export const DiscoveryCoverageSchema = z.strictObject({
   error: z.string().nullable(),
   updatedAt: z.number(),
 });
+const progressInteger = z.number().int().nonnegative();
+export const DiscoveryWaitingSchema = z.strictObject({
+  sourceId: z.string().regex(/^[a-z0-9-]{1,100}$/),
+  reason: z.enum([
+    'rate-limited',
+    'retry-scheduled',
+    'request-timeout',
+    'paused',
+    'offline',
+    'budget-exhausted',
+  ]),
+  retryAt: progressInteger.nullable(),
+});
+export const DiscoveryProgressSchema = z.strictObject({
+  sequence: progressInteger,
+  at: progressInteger,
+  employersChecked: progressInteger,
+  employersAdded: progressInteger,
+  jobsAdded: progressInteger,
+  jobsUpdated: progressInteger,
+  unchangedChecks: progressInteger,
+  lastActivityAt: progressInteger.nullable(),
+  waiting: z.array(DiscoveryWaitingSchema).max(100),
+});
+export type DiscoveryProgress = z.infer<typeof DiscoveryProgressSchema>;
+const DiscoveryLaneStatusSchema = z.strictObject({
+  run: DiscoveryRunSchema.pick({ id: true, status: true }).nullable(),
+  progress: DiscoveryProgressSchema.optional(),
+});
+export const DISCOVERY_STATUS_CHANNEL = 'rovdo:discovery-status';
+export const DiscoveryStatusRequestSchema = z.strictObject({});
+export const DiscoveryStatusSchema = z.strictObject({
+  jobs: DiscoveryLaneStatusSchema,
+  companies: DiscoveryLaneStatusSchema,
+});
+export type DiscoveryStatus = z.infer<typeof DiscoveryStatusSchema>;
 export const DiscoveryViewSchema = z.strictObject({
+  progress: DiscoveryProgressSchema.optional(),
   metrics: z.record(z.string(), z.number().nonnegative()).optional(),
   events: z.array(PipelineEventSchema).default([]),
   plan: z.array(z.string()).default([]),

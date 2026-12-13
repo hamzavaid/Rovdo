@@ -5,7 +5,7 @@ import { JobSchema } from '@rovdo/shared';
 import type { Job } from '@rovdo/shared';
 import type { PublicResponse } from '@rovdo/shared/network';
 import { extractRequirements, roleOf } from '@rovdo/career';
-import { canonicalUrl, plain, sha256 } from './index';
+import { canonicalUrl, plain, sha256 } from './ats';
 import { DISCOVERY_SOURCES } from './registry';
 import { postingTimestamp } from './dates';
 export const DiscoveryRecordSchema = z.object({
@@ -61,7 +61,7 @@ const string = (x: unknown) => (typeof x === 'string' ? x : '');
 const date = (x: unknown) => {
   return postingTimestamp(x, 'seconds');
 };
-const pageRows = (rows: unknown[], payload: Record<string, unknown>) => {
+const pageRows = <T extends Record<string, unknown>>(rows: unknown[], payload: T) => {
   const offset = Number(payload.offset ?? 0);
   if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('INVALID_CURSOR');
   return {
@@ -168,44 +168,80 @@ export function parseGithubListings(text: string, sourceId?: string) {
       );
   return result;
 }
+const FeedCursorSchema = z.record(
+  z.string(),
+  z.union([z.string(), z.number(), z.boolean(), z.null()]),
+);
+export const FeedPageSchema = z.strictObject({
+  records: z.array(DiscoveryRecordSchema).max(100),
+  next: FeedCursorSchema.nullable(),
+  rejected: z.number().int().nonnegative(),
+  rawPageHash: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export const FeedInputSchema = z.strictObject({
+  sourceId: z.string().max(100),
+  payload: FeedCursorSchema,
+  body: z.instanceof(Uint8Array).refine((body) => body.byteLength <= 8 * 1024 * 1024),
+  observedAt: z.number().int().nonnegative(),
+});
 export async function fetchDiscoveryPage(
   sourceId: string,
   payload: Record<string, unknown>,
   read: DiscoveryRead,
+  decode = async (input: z.infer<typeof FeedInputSchema>) => decodeFeedPage(input),
 ): Promise<DiscoveryPage> {
   if (sourceId === 'wayback' || sourceId === 'common-crawl')
     return discoverBoardPage(sourceId, payload, read);
   const source = DISCOVERY_SOURCES.find((s) => s.id === sourceId);
   if (!source) throw new Error('UNKNOWN_SOURCE');
-  let observedAt = Date.now();
-  const decode = async (url: string, headers?: Record<string, string>) => {
-    const response = await read(url, headers);
-    const observed = Number(response.headers['x-rovdo-observed-at']);
-    if (Number.isFinite(observed) && observed >= 0) observedAt = Math.min(observedAt, observed);
-    if (response.status !== 200) {
-      const retry = response.headers['retry-after'];
-      throw new DiscoveryHttpError(
-        response.status,
-        retry && Number.isFinite(Number(retry)) ? Number(retry) * 1000 : 0,
-      );
-    }
-    return response.body.toString('utf8');
-  };
-  let raw: unknown[];
-  let next: Record<string, unknown> | null;
+  let url: string;
+  let headers: Record<string, string> | undefined;
   if (source.adapter === 'himalayas') {
-    const url = new URL(
+    const endpoint = new URL(
       payload.query ? 'https://himalayas.app/jobs/api/search' : 'https://himalayas.app/jobs/api',
     );
     if (payload.query) {
-      url.searchParams.set('q', String(payload.query));
-      url.searchParams.set('page', String(payload.page ?? 1));
+      endpoint.searchParams.set('q', String(payload.query));
+      endpoint.searchParams.set('page', String(payload.page ?? 1));
     }
-    url.searchParams.set('limit', '20');
-    if (payload.cursor) url.searchParams.set('cursor', String(payload.cursor));
+    endpoint.searchParams.set('limit', '20');
+    if (payload.cursor) endpoint.searchParams.set('cursor', String(payload.cursor));
+    url = endpoint.href;
+  } else if (source.adapter === 'remotive') url = 'https://remotive.com/api/remote-jobs';
+  else if (source.adapter === 'github-list') {
+    const path = new URL(source.url).pathname.split('/').filter(Boolean);
+    url = `https://api.github.com/repos/${path[0]}/${path[1]}/readme`;
+    headers = { accept: 'application/vnd.github.raw+json' };
+  } else if (source.adapter === 'wwr') url = 'https://weworkremotely.com/remote-jobs.rss';
+  else throw new Error('SOURCE_NOT_IMPLEMENTED');
+  const response = await read(url, headers);
+  if (response.status !== 200) {
+    const retry = response.headers['retry-after'];
+    throw new DiscoveryHttpError(
+      response.status,
+      retry && Number.isFinite(Number(retry)) ? Number(retry) * 1000 : 0,
+    );
+  }
+  const observed = Number(response.headers['x-rovdo-observed-at']);
+  const observedAt =
+    Number.isSafeInteger(observed) && observed >= 0 ? Math.min(Date.now(), observed) : Date.now();
+  return decode(FeedInputSchema.parse({ sourceId, payload, body: response.body, observedAt }));
+}
+
+/** Pure feed decoding. Network authorization and continuation ownership stay with the caller. */
+export function decodeFeedPage(
+  input: z.infer<typeof FeedInputSchema>,
+): z.infer<typeof FeedPageSchema> {
+  const { sourceId, payload, body, observedAt } = input;
+  const source = DISCOVERY_SOURCES.find((s) => s.id === sourceId);
+  if (!source) throw new Error('UNKNOWN_SOURCE');
+  const response = Buffer.from(body.buffer, body.byteOffset, body.byteLength).toString('utf8');
+  let raw: unknown[];
+  let next: z.infer<typeof FeedCursorSchema> | null;
+  if (source.adapter === 'himalayas') {
     const data = z
-      .object({ jobs: z.array(z.unknown()), nextCursor: z.string().optional() })
-      .parse(JSON.parse(await decode(url.href)));
+      .object({ jobs: z.array(z.unknown()).max(100), nextCursor: z.string().max(2048).optional() })
+      .parse(JSON.parse(response));
     raw = data.jobs;
     next = data.nextCursor
       ? { ...payload, cursor: data.nextCursor }
@@ -213,17 +249,11 @@ export async function fetchDiscoveryPage(
         ? { ...payload, page: Number(payload.page ?? 1) + 1 }
         : null;
   } else if (source.adapter === 'remotive') {
-    const data = z
-      .object({ jobs: z.array(z.unknown()) })
-      .parse(JSON.parse(await decode('https://remotive.com/api/remote-jobs')));
+    const data = z.object({ jobs: z.array(z.unknown()) }).parse(JSON.parse(response));
     const page = pageRows(data.jobs, payload);
     raw = page.rows;
     next = page.next;
   } else if (source.adapter === 'github-list') {
-    const path = new URL(source.url).pathname.split('/').filter(Boolean);
-    const response = await decode(`https://api.github.com/repos/${path[0]}/${path[1]}/readme`, {
-      accept: 'application/vnd.github.raw+json',
-    });
     let text = response;
     if (response.trim().startsWith('{')) {
       const r = z
@@ -235,7 +265,7 @@ export async function fetchDiscoveryPage(
     raw = page.rows;
     next = page.next;
   } else if (source.adapter === 'wwr') {
-    const xml = await decode('https://weworkremotely.com/remote-jobs.rss');
+    const xml = response;
     if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error('INVALID_FEED');
     const entries = [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].map((m) => {
       const field = (name: string) =>

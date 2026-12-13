@@ -5,6 +5,7 @@ import { GlobalDiscoveryEngine } from '@rovdo/job-discovery';
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
+import { setImmediate as yieldTurn, setTimeout as yieldDelay } from 'node:timers/promises';
 import {
   app,
   nativeTheme,
@@ -20,11 +21,24 @@ import { createIntelligenceService } from './intelligence-service';
 import { readProfileFile } from './profile-file';
 import { INTELLIGENCE_CHANNEL } from '@rovdo/shared';
 import { createLogger } from '@rovdo/agent-core';
-import { APP_INFO_CHANNEL, BYOK_CHANNELS, BROWSER_CHANNEL, CAREER_CHANNEL } from '@rovdo/shared';
+import {
+  APP_INFO_CHANNEL,
+  BYOK_CHANNELS,
+  BROWSER_CHANNEL,
+  CAREER_CHANNEL,
+  DISCOVERY_STATUS_CHANNEL,
+} from '@rovdo/shared';
 import { SettingsStore, RuntimeStore, CareerStore } from '@rovdo/storage';
-import { installStarterDirectory, STARTER_DIRECTORY } from '@rovdo/job-sources';
+import {
+  AtsAdapter,
+  SourceError,
+  installStarterDirectory,
+  STARTER_DIRECTORY,
+} from '@rovdo/job-sources';
+import type { AtsCompute } from '@rovdo/job-sources';
 import { DiscoveryEngine, EMPLOYERS } from '@rovdo/job-discovery';
 import { createCareerService } from './career-service';
+import { CareerComputeClient } from './career-compute-client';
 import { reviewShortlist } from './career-reviewer';
 import { createBrowserService } from './browser-service';
 import { ProviderRegistry, createAdapter } from '@rovdo/providers';
@@ -173,6 +187,14 @@ async function initialize(): Promise<void> {
   careerStore.seedDirectory(EMPLOYERS);
   directoryInstall = installStarterDirectory(STARTER_DIRECTORY, careerStore, {
     signal: directoryController.signal,
+    batchSize: 16,
+    // Leave more time for I/O and IPC timers when discovery is writing its own batches.
+    yieldTurn: () => {
+      const options = { signal: directoryController.signal };
+      return careerStore!.global.currentRun('jobs')?.status === 'running'
+        ? yieldDelay(1, undefined, options)
+        : yieldTurn(undefined, options);
+    },
   })
     .then(() => {
       directoryReady = true;
@@ -187,12 +209,65 @@ async function initialize(): Promise<void> {
           errorCode: 'INTERNAL_ERROR',
         });
     });
-  discovery = new DiscoveryEngine(careerStore);
+  const compute = new CareerComputeClient(join(__dirname, 'career-compute-worker.cjs'));
+  const ats: AtsCompute = async (source, input, signal) => {
+    const reply = await compute.run({ op: 'ats', source, input }, signal);
+    if (reply.op === 'invalid-source') throw new SourceError(200, 0, 'SCHEMA_DRIFT');
+    if (
+      reply.op !== 'ats' ||
+      reply.result.kind !== input.kind ||
+      (reply.result.kind !== 'listing' &&
+        reply.result.jobs.some(
+          (job) =>
+            job.source !== source.ats ||
+            job.tenant !== source.tenant ||
+            job.provenance.some((record) => record.sourceId !== source.id),
+        ))
+    )
+      throw new Error('COMPUTE_RETRY');
+    return reply.result;
+  };
+  const discoveryCompute: NonNullable<
+    NonNullable<ConstructorParameters<typeof GlobalDiscoveryEngine>[1]>['compute']
+  > = (signal) => ({
+    ats,
+    async decode(input) {
+      const reply = await compute.run({ op: 'feed', input }, signal);
+      if (reply.op !== 'feed' || reply.page.records.some((row) => row.sourceId !== input.sourceId))
+        throw new Error('COMPUTE_RETRY');
+      return reply.page;
+    },
+    async normalize(records, source, runId, observedAt) {
+      const reply = await compute.run(
+        { op: 'normalize', records, source, runId, observedAt },
+        signal,
+      );
+      if (
+        reply.op !== 'normalize' ||
+        reply.jobs.length !== records.length ||
+        reply.jobs.some(
+          (job) =>
+            job &&
+            (job.discovery?.runId !== runId ||
+              job.tenant !== source.tenant ||
+              job.provenance.some((entry) => entry.sourceId !== source.id)),
+        )
+      )
+        throw new Error('COMPUTE_RETRY');
+      return reply.jobs;
+    },
+  });
+  discovery = new DiscoveryEngine(
+    careerStore,
+    (source) => new AtsAdapter(source, undefined, { compute: ats }),
+  );
   careerService = createCareerService(
     careerStore,
     discovery,
     (request) => reviewShortlist(request, careerStore!, store!, vault, reviewController.signal),
-    new GlobalDiscoveryEngine(careerStore),
+    new GlobalDiscoveryEngine(careerStore, {
+      compute: discoveryCompute,
+    }),
     async (format, data) => {
       if (!mainWindow) return false;
       const result = await dialog.showSaveDialog(mainWindow, {
@@ -208,11 +283,20 @@ async function initialize(): Promise<void> {
     async (url) => {
       await shell.openExternal(url);
     },
+    compute,
+    discoveryCompute,
   );
   globalTimer = setInterval(() => {
     if (!directoryReady) return;
     void careerService?.tick().catch(() => {});
   }, 2000);
+  ipcMain.handle(DISCOVERY_STATUS_CHANNEL, (event, payload: unknown) =>
+    careerService!.status(payload, {
+      url: event.senderFrame?.url ?? '',
+      isMainFrame: event.senderFrame === event.sender.mainFrame,
+      ownsWindow: !!mainWindow && event.sender === mainWindow.webContents,
+    }),
+  );
   ipcMain.handle(CAREER_CHANNEL, (event, payload: unknown) =>
     careerService!.command(payload, {
       url: event.senderFrame?.url ?? '',

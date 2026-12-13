@@ -1,7 +1,7 @@
 /** Employer display identity from agreeing metadata on supported live board roots.
  * Tenant identifiers and historical titles are never invented employer names. */
 import { feedFromUrl } from './directory';
-import { plain } from './index';
+import { plain } from './ats';
 export function publicBoardName(html: string, page: string): string | null {
   const feed = feedFromUrl(page);
   if (

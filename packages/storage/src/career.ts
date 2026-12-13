@@ -10,6 +10,7 @@ import { DiscoveryStore } from './discovery';
  * Additive migrations and transactions preserve historical data; cache keys bind scoring inputs and policy versions.
  */
 import { DatabaseSync } from 'node:sqlite';
+import { channel } from 'node:diagnostics_channel';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   AiReviewSchema,
@@ -54,6 +55,16 @@ import type { Employer, JobSearch, JobMarker, SavedSearch } from '@rovdo/shared'
 import { ImportPreviewSchema } from '@rovdo/shared';
 import type { ImportPreview } from '@rovdo/shared';
 
+const sqliteTiming = channel('rovdo.career.sqlite');
+function timedSqlite<T>(operation: 'transaction' | 'ranked-page' | 'metadata', work: () => T): T {
+  if (!sqliteTiming.hasSubscribers) return work();
+  const start = performance.now();
+  try {
+    return work();
+  } finally {
+    sqliteTiming.publish({ operation, ms: performance.now() - start });
+  }
+}
 const initialState = (): SourceState => ({
   status: 'NEVER_POLLED',
   cursor: null,
@@ -187,15 +198,17 @@ export class CareerStore {
         this.setState(source.config.id, { ...source.state, status: 'INTERRUPTED', nextPollAt: 0 });
   }
   private transaction<T>(work: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      const value = work();
-      this.db.exec('COMMIT');
-      return value;
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
+    return timedSqlite('transaction', () => {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const value = work();
+        this.db.exec('COMMIT');
+        return value;
+      } catch (error) {
+        this.db.exec('ROLLBACK');
+        throw error;
+      }
+    });
   }
   profile(): CandidateProfile | null {
     const row = this.db
@@ -648,6 +661,7 @@ export class CareerStore {
     complete: boolean,
     now: number,
     canMarkMissing?: (job: Job) => boolean,
+    discoveryCheck?: { runId: string; checkId?: string },
   ): void {
     this.transaction(() => {
       for (const raw of jobs) {
@@ -715,6 +729,12 @@ export class CareerStore {
         if (old) state.duplicates++;
         else state.accepted++;
         this.writeJob(job);
+        if (discoveryCheck) {
+          const { runId, checkId } = discoveryCheck;
+          this.global.link(runId, job.id, source.tenant);
+          if (!old || old.contentSha256 !== job.contentSha256)
+            this.global.jobOutcome(runId, job.id, !old, checkId);
+        }
         this.db
           .prepare(
             'INSERT INTO source_record VALUES(?,?,?,?) ON CONFLICT(source_id,source_key) DO UPDATE SET job_id=excluded.job_id,json=excluded.json',
@@ -824,13 +844,14 @@ export class CareerStore {
     jobs: Job[],
     signal?: AbortSignal,
     allowed: () => boolean = () => true,
+    checkId?: string,
   ): Promise<void> {
     // Membership is committed with each chunk so partial results and run counts advance together.
     for (let offset = 0; offset < jobs.length; offset += 8) {
       await yieldTurn();
       signal?.throwIfAborted();
       if (!allowed()) throw new Error('CANCELED');
-      this.ingestDiscovered(runId, source, jobs.slice(offset, offset + 8));
+      this.ingestDiscovered(runId, source, jobs.slice(offset, offset + 8), checkId);
     }
   }
   /** Virtual membership reuses ingestion/provenance without adding a saved employer or poll grant. */
@@ -864,20 +885,17 @@ export class CareerStore {
     this.saveSource(source);
     return source;
   }
-  ingestDiscovered(runId: string, source: SourceConfig, jobs: Job[]): void {
+  ingestDiscovered(runId: string, source: SourceConfig, jobs: Job[], checkId?: string): void {
     const state = {
       ...initialState(),
       status: 'OK' as const,
       parsed: jobs.length,
       lastSuccessAt: Date.now(),
     };
-    this.batch(source, jobs, state, runId, false, Date.now());
-    for (const raw of jobs) {
-      const row = this.db
-        .prepare('SELECT job_id FROM job_source_snapshot WHERE source_id=? AND source_key=?')
-        .get(source.id, raw.id);
-      if (row) this.global.link(runId, String(row.job_id), source.tenant);
-    }
+    this.batch(source, jobs, state, runId, false, Date.now(), undefined, {
+      runId,
+      ...(checkId ? { checkId } : {}),
+    });
   }
   audit(sourceId: string, state: SourceState): void {
     this.db
@@ -978,22 +996,22 @@ export class CareerStore {
       const state = this.starterDirectoryState(release, hash);
       if (state.complete) return;
       let after = state.after;
+      const recordRelease = this.db.prepare(
+        'INSERT OR IGNORE INTO starter_employer_history VALUES(?,?,?)',
+      );
+      // Older releases remain available for rollback and cannot replace newer metadata.
+      const upsertEmployer = this.db.prepare(
+        'INSERT INTO starter_employer VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET release=excluded.release,json=excluded.json WHERE excluded.release>starter_employer.release',
+      );
+      const recordAlias = this.db.prepare('INSERT OR IGNORE INTO employer_alias VALUES(?,?)');
       for (const input of rows) {
         const entry = StarterEmployerSchema.parse(input);
         if (entry.id <= after) throw new Error('DIRECTORY_KEYSET_ORDER');
-        this.db
-          .prepare('INSERT OR IGNORE INTO starter_employer_history VALUES(?,?,?)')
-          .run(release, entry.id, JSON.stringify(entry));
-        // Older releases remain available for rollback, but never replace newer imported metadata.
-        this.db
-          .prepare(
-            'INSERT INTO starter_employer VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET release=excluded.release,json=excluded.json WHERE excluded.release>starter_employer.release',
-          )
-          .run(entry.id, release, JSON.stringify(entry));
+        const json = JSON.stringify(entry);
+        recordRelease.run(release, entry.id, json);
+        upsertEmployer.run(entry.id, release, json);
         for (const alias of [entry.name, ...entry.aliases])
-          this.db
-            .prepare('INSERT OR IGNORE INTO employer_alias VALUES(?,?)')
-            .run(normalized(alias), entry.id);
+          recordAlias.run(normalized(alias), entry.id);
         for (const board of boards.filter((b) => b.employerId === entry.id)) {
           const feed = { ats: board.ats, tenant: board.tenant, region: board.region };
           // Inclusion never validates a live feed or resets its disabled/retired state.
@@ -1017,13 +1035,14 @@ export class CareerStore {
   starterDirectoryPage(input: unknown) {
     const q = StarterDirectoryQuerySchema.parse(input);
     const term = '%' + q.query.replace(/[\\%_]/g, '\\$&') + '%';
-    const where = " WHERE json_extract(json,'$.name') LIKE ? ESCAPE '\\'";
+    const where = q.query ? " WHERE json_extract(json,'$.name') LIKE ? ESCAPE '\\'" : '';
+    const params = q.query ? [term] : [];
     const rows = this.db
       .prepare('SELECT json FROM starter_employer' + where + ' ORDER BY id LIMIT 25 OFFSET ?')
-      .all(term, q.offset ?? 0)
+      .all(...params, q.offset ?? 0)
       .map((r) => StarterEmployerSchema.parse(JSON.parse(String(r.json))));
     const total = Number(
-      this.db.prepare('SELECT COUNT(*) n FROM starter_employer' + where).get(term)!.n,
+      this.db.prepare('SELECT COUNT(*) n FROM starter_employer' + where).get(...params)!.n,
     );
     return { rows, total };
   }
@@ -1160,7 +1179,12 @@ export class CareerStore {
   private metadataWork: Promise<void> | null = null;
   /** Rebuild derived filters after parser/taxonomy changes, never rewriting source jobs or user data.
    * Durable keyset checkpoints and short transactions keep upgrades resumable and the UI responsive. */
-  refreshSearchMetadata(): Promise<void> {
+  refreshSearchMetadata(
+    extract?: (
+      rows: Pick<Job, 'title' | 'descriptionText'>[],
+    ) => Promise<ReturnType<typeof extractRequirements>[]>,
+    signal?: AbortSignal,
+  ): Promise<void> {
     if (this.metadataWork) return this.metadataWork;
     const policy = `${TAXONOMY_VERSION}/${REQUIREMENTS_PARSER_VERSION}/graduation-v2`;
     if (this.setting('search-metadata-policy') === policy) return Promise.resolve();
@@ -1168,12 +1192,32 @@ export class CareerStore {
       const key = `search-metadata-cursor:${policy}`;
       let cursor = this.setting(key) ?? '';
       while (true) {
-        const rows = this.db
-          .prepare('SELECT id,json FROM career_job WHERE id>? ORDER BY id LIMIT 16')
-          .all(cursor);
+        signal?.throwIfAborted();
+        const rows = timedSqlite('metadata', () =>
+          this.db
+            .prepare('SELECT id,json FROM career_job WHERE id>? ORDER BY id LIMIT 8')
+            .all(cursor),
+        );
         if (!rows.length) break;
+        const jobs = rows.map((row) => this.readJob(String(row.json)));
+        const missing = jobs.filter(
+          (job) => job.details?.requirements.parserVersion !== REQUIREMENTS_PARSER_VERSION,
+        );
+        const extracted =
+          extract && missing.length
+            ? await extract(
+                missing.map(({ title, descriptionText }) => ({ title, descriptionText })),
+              )
+            : [];
+        if (extract && extracted.length !== missing.length) throw new Error('COMPUTE_RETRY');
+        signal?.throwIfAborted();
         this.transaction(() => {
-          for (const row of rows) this.indexMetadata(this.readJob(String(row.json)));
+          for (const [index, job] of jobs.entries()) {
+            const current = this.db.prepare('SELECT json FROM career_job WHERE id=?').get(job.id);
+            // Ingestion indexes any replacement before commit, so old extracted data must be discarded.
+            if (current?.json === rows[index]!.json)
+              this.indexMetadata(job, extracted[missing.indexOf(job)]);
+          }
           cursor = String(rows[rows.length - 1]!.id);
           this.setting(key, cursor);
         });
@@ -1190,11 +1234,11 @@ export class CareerStore {
       .catch(() => {});
     return work;
   }
-  private indexMetadata(job: Job): void {
+  private indexMetadata(job: Job, extracted?: ReturnType<typeof extractRequirements>): void {
     const requirements =
       job.details?.requirements.parserVersion === REQUIREMENTS_PARSER_VERSION
         ? job.details.requirements
-        : extractRequirements(job.descriptionText, job.title);
+        : (extracted ?? extractRequirements(job.descriptionText, job.title));
     const window = mandatoryGraduationWindow(requirements.items);
     const min = window?.start ?? null,
       max = window?.end ?? null;
@@ -1301,8 +1345,9 @@ export class CareerStore {
         "COALESCE(json_extract(t.json,'$.seenAt'),0)<json_extract(j.json,'$.firstSeenAt')",
       );
     const from = `career_job j JOIN job_search_metadata m ON m.job_id=j.id LEFT JOIN job_marker t ON t.job_id=j.id ${words.length ? 'JOIN job_fts ON job_fts.rowid=j.rowid' : ''}`;
+    const selection = `FROM ${from} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`;
     return {
-      sql: `SELECT j.json,${words.length ? 'bm25(job_fts,4,2,1)' : '0'} AS rank FROM ${from} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${words.length ? 'rank,' : ''}j.id`,
+      sql: `SELECT j.json,${words.length ? 'bm25(job_fts,4,2,1)' : '0'} AS rank ${selection} ORDER BY ${words.length ? 'rank,' : ''}j.id`,
       params,
     };
   }
@@ -1480,8 +1525,8 @@ export class CareerStore {
       if (signal?.aborted) throw new Error('CANCELED');
       await yieldTurn();
       const binding = this.rankingBinding(profile, config, asOf);
-      const prepared = prepareRanking(profile, config, asOf);
-      const ranker: typeof rankWithProfile = (rows) => prepared.rank(rows);
+      const prepared = budget > 0 ? prepareRanking(profile, config, asOf) : null;
+      const ranker: typeof rankWithProfile = (rows) => prepared!.rank(rows);
       const stamp = stable({
         binding,
         search,
@@ -1489,7 +1534,7 @@ export class CareerStore {
         database: this.db.prepare('PRAGMA data_version').get(),
       });
       if (reuse && this.preparedSearch === stamp) {
-        if (this.preparedPending) {
+        if (this.preparedPending && budget > 0) {
           const pending = this.db
             .prepare(
               'SELECT j.json,s.bm25,s.cache_key FROM current_search s JOIN career_job j ON j.id=s.job_id LEFT JOIN rank_cache r ON r.cache_key=s.cache_key WHERE r.cache_key IS NULL LIMIT ?',
@@ -1513,7 +1558,9 @@ export class CareerStore {
             pending.return?.();
           }
         }
-        const page = this.selectRankedPage(profile, config, asOf, search, binding);
+        const page = timedSqlite('ranked-page', () =>
+          this.selectRankedPage(profile, config, asOf, search, binding),
+        );
         this.preparedPending = page.pending;
         return page;
       }
@@ -1552,7 +1599,9 @@ export class CareerStore {
       } finally {
         iterator.return?.();
       }
-      const page = this.selectRankedPage(profile, config, asOf, search, binding);
+      const page = timedSqlite('ranked-page', () =>
+        this.selectRankedPage(profile, config, asOf, search, binding),
+      );
       if (reuse) {
         this.preparedSearch = stamp;
         this.preparedPending = page.pending;
@@ -1561,6 +1610,103 @@ export class CareerStore {
     } finally {
       release();
     }
+  }
+  /** Read a bounded slice on entry. A later ranked view rebuilds the complete ordering. */
+  previewRankedJobs(
+    input: JobSearch,
+    profile: CandidateProfile,
+    config: RankingProfile,
+    asOf: string,
+  ) {
+    const q = this.filteredQuery(input);
+    const size = input.pageSize ?? 50;
+    const candidates = this.db
+      .prepare(`${q.sql} LIMIT ? OFFSET ?`)
+      .all(...q.params, size, input.offset ?? 0);
+    const binding = this.rankingBinding(profile, config, asOf);
+    const jobs: Job[] = [];
+    const matches: JobMatch[] = [];
+    const cached = this.db.prepare('SELECT json FROM rank_cache WHERE cache_key=?');
+    for (const candidate of candidates) {
+      const job = this.readJob(String(candidate.json));
+      const bm25Raw = Number(candidate.rank);
+      const key = this.cacheKey({ job, bm25Raw }, profile, config, asOf, binding);
+      const row = cached.get(key);
+      if (!row) {
+        if (!input.minimumScore && (!input.eligibility || input.eligibility === 'all'))
+          jobs.push(job);
+        continue;
+      }
+      const match = JobMatchSchema.parse(JSON.parse(String(row.json)));
+      if ((!input.includeExcluded && match.excluded) || match.score < (input.minimumScore ?? 0))
+        continue;
+      if (input.eligibility === 'fail' && !match.excluded) continue;
+      const unknown = match.checks.some((check) => check.result === 'UNKNOWN');
+      if (input.eligibility === 'pass' && (unknown || match.excluded)) continue;
+      if (input.eligibility === 'review' && !unknown) continue;
+      matches.push({ ...match, job, bm25Raw, profileVersion: profile.version });
+    }
+    return { matches, total: matches.length, pending: 0, jobs: matches.length ? [] : jobs };
+  }
+  /** The scratch table belongs to the latest view; each worker batch uses a copied input. */
+  async completeRanking(
+    profile: CandidateProfile,
+    config: RankingProfile,
+    asOf: string,
+    score: (rows: { job: Job; bm25Raw: number }[]) => Promise<JobMatch[]>,
+    isCurrent: () => boolean,
+  ): Promise<void> {
+    const stamp = this.preparedSearch;
+    const binding = this.rankingBinding(profile, config, asOf);
+    const select = this.db.prepare(
+      'SELECT j.json,s.bm25,s.cache_key FROM current_search s JOIN career_job j ON j.id=s.job_id LEFT JOIN rank_cache r ON r.cache_key=s.cache_key WHERE r.cache_key IS NULL ORDER BY s.job_id LIMIT 8',
+    );
+    while (stamp && stamp === this.preparedSearch && isCurrent()) {
+      const pending = select.all().flatMap((raw) => {
+        const row = { job: this.readJob(String(raw.json)), bm25Raw: Number(raw.bm25) };
+        const key = this.cacheKey(row, profile, config, asOf, binding);
+        return key === raw.cache_key ? [{ row, key }] : [];
+      });
+      if (!pending.length) return;
+      const matches = await score(pending.map(({ row }) => row));
+      if (stamp !== this.preparedSearch || !isCurrent()) return;
+      if (
+        matches.length !== pending.length ||
+        matches.some((match, index) => {
+          const { row } = pending[index]!;
+          return (
+            match.job.id !== row.job.id ||
+            match.job.contentSha256 !== row.job.contentSha256 ||
+            match.profileVersion !== profile.version ||
+            match.bm25Raw !== row.bm25Raw ||
+            match.ranking?.configId !== config.id ||
+            match.ranking.configRevision !== config.revision ||
+            match.ranking.asOf !== asOf
+          );
+        })
+      )
+        throw new Error('COMPUTE_RETRY');
+      this.transaction(() => {
+        for (const [index, { row, key }] of pending.entries()) {
+          const current = this.db.prepare('SELECT json FROM career_job WHERE id=?').get(row.job.id);
+          if (!current) continue;
+          const live = { ...row, job: this.readJob(String(current.json)) };
+          if (this.cacheKey(live, profile, config, asOf, binding) !== key) continue;
+          // Pass the verified result through the existing durable cache/snapshot transaction.
+          this.cachedRanking(row, profile, config, asOf, () => [matches[index]!], key);
+        }
+      });
+      await yieldTurn();
+    }
+  }
+  pendingRankedJobs(search: JobSearch): Job[] {
+    if (search.minimumScore || (search.eligibility && search.eligibility !== 'all')) return [];
+    return this.db
+      .prepare(
+        'SELECT j.json FROM current_search s JOIN career_job j ON j.id=s.job_id LEFT JOIN rank_cache r ON r.cache_key=s.cache_key WHERE r.cache_key IS NULL ORDER BY s.job_id LIMIT ? OFFSET ?',
+      )
+      .all(search.pageSize ?? 50, search.offset ?? 0)
+      .map((row) => this.readJob(String(row.json)));
   }
   private selectRankedPage(
     profile: CandidateProfile,
@@ -1584,7 +1730,7 @@ export class CareerStore {
     const total = Number(this.db.prepare(`SELECT COUNT(*) AS n ${base}`).get(...params)!.n);
     const page = this.db
       .prepare(
-        `SELECT s.job_id,s.bm25 ${base} ORDER BY r.excluded,${search.sort === 'newest' ? "json_extract(r.json,'$.job.postedAt') DESC," : search.sort === 'salary' ? "COALESCE(json_extract(r.json,'$.job.salary.max'),json_extract(r.json,'$.job.salary.min')) DESC," : search.sort === 'company' ? "json_extract(r.json,'$.job.company')," : ''}r.score DESC,${config.method === 'legacy-v1' ? 's.bm25,' : 'r.confidence DESC,'}s.job_id LIMIT ? OFFSET ?`,
+        `SELECT s.job_id,s.bm25,s.cache_key,r.json ${base} ORDER BY r.excluded,${search.sort === 'newest' ? "json_extract(r.json,'$.job.postedAt') DESC," : search.sort === 'salary' ? "COALESCE(json_extract(r.json,'$.job.salary.max'),json_extract(r.json,'$.job.salary.min')) DESC," : search.sort === 'company' ? "json_extract(r.json,'$.job.company')," : ''}r.score DESC,${config.method === 'legacy-v1' ? 's.bm25,' : 'r.confidence DESC,'}s.job_id LIMIT ? OFFSET ?`,
       )
       .all(...params, search.pageSize ?? 50, search.offset ?? 0);
 
@@ -1597,16 +1743,19 @@ export class CareerStore {
           )
           .get()!.n,
       ),
-      matches: page.map((r) => {
+      matches: page.flatMap((r) => {
         const row = { job: this.job(String(r.job_id)), bm25Raw: Number(r.bm25) };
-        return this.cachedRanking(
-          row,
-          profile,
-          config,
-          asOf,
-          undefined,
-          this.cacheKey(row, profile, config, asOf, binding),
-        );
+        if (r.cache_key !== this.cacheKey(row, profile, config, asOf, binding)) return [];
+        this.cacheStats.hits++;
+        const match = JobMatchSchema.parse(JSON.parse(String(r.json)));
+        return [
+          {
+            ...match,
+            ...row,
+            profileVersion: profile.version,
+            ...(match.ranking ? { ranking: { ...match.ranking, asOf } } : {}),
+          },
+        ];
       }),
     };
   }

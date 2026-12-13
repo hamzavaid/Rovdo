@@ -402,12 +402,15 @@ export const CareerViewSchema = z.strictObject({
   profile: CandidateProfileSchema.nullable(),
   sources: z.array(SourceViewSchema),
   matches: z.array(JobMatchSchema),
+  unrankedJobs: z.array(JobSchema).max(50).optional(),
   savedIds: z.array(z.string()),
   reviews: z.array(AiReviewSchema),
   outcome: z.enum(['RESULTS', 'ZERO_MATCHES', 'EMPTY_SOURCE', 'FAILED_SOURCE', 'NOT_POLLED']),
   totalJobs: z.number().int(),
   matchedCount: z.number().int(),
   rankingPending: z.number().int().nonnegative().optional(),
+  rankingRetry: z.boolean().optional(),
+  rankingPreparing: z.boolean().optional(),
   polling: z.boolean(),
   discovery: DiscoveryViewSchema.optional(),
   directory: z.array(EmployerSchema).default([]),
@@ -462,6 +465,8 @@ export const CareerCommandSchema = z.discriminatedUnion('op', [
     op: z.literal('view'),
     search: JobSearchSchema,
     summary: z.boolean().optional(),
+    compact: z.boolean().optional(),
+    preview: z.boolean().optional(),
   }),
   z.strictObject({ op: z.literal('saveProfile'), profile: CandidateProfileSchema }),
   z.strictObject({ op: z.literal('proposeFacts'), facts: z.array(ProfileFactSchema).max(100) }),
@@ -549,5 +554,6 @@ export const CareerResultSchema = z.discriminatedUnion('ok', [
 ]);
 export const CAREER_CHANNEL = 'career:command';
 export interface CareerApi {
+  discoveryStatus(): Promise<import('./discovery').DiscoveryStatus>;
   careerCommand(command: CareerCommand): Promise<z.infer<typeof CareerResultSchema>>;
 }

@@ -74,7 +74,17 @@ test('boots without ranking and keeps the main event loop responsive during job 
       (s) => window.rovdo!.careerCommand({ op: 'view', search: s }),
       search,
     );
-    expect(result.ok && result.view.matches.length).toBe(50);
+    expect(result.ok && result.view.rankingPending).toBe(240);
+    expect(result.ok && result.view.unrankedJobs?.length).toBe(50);
+    await expect
+      .poll(async () => {
+        const ranked = await page.evaluate(
+          (s) => window.rovdo!.careerCommand({ op: 'view', search: s }),
+          search,
+        );
+        return ranked.ok ? ranked.view.matches.length : 0;
+      })
+      .toBe(50);
     const beats = await app.evaluate(() => {
       const g = globalThis as typeof globalThis & {
         rovdoHeartbeat: number;

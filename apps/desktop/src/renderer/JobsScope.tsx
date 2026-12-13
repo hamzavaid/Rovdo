@@ -1,17 +1,25 @@
 import { useState } from 'react';
-import type { CareerCommand, CareerViewSchema, DiscoveryOptions, JobSearch } from '@rovdo/shared';
+import type {
+  CareerCommand,
+  CareerViewSchema,
+  DiscoveryOptions,
+  DiscoveryStatus,
+  JobSearch,
+} from '@rovdo/shared';
 import type { z } from 'zod';
 import { CollectionCountries } from './CollectionCountries';
 import { ProfileDialog } from './ProfileDialog';
-import { HealthTable, RequestLog } from './JobsCollection';
+import { HealthTable, PipelineActivity, RequestLog } from './JobsCollection';
 export function JobsScope({
   view,
+  status,
   search,
   onChange,
   command,
   busy,
 }: {
   view: z.infer<typeof CareerViewSchema> | null;
+  status?: DiscoveryStatus['jobs'] | undefined;
   search: JobSearch;
   onChange: (s: JobSearch) => void;
   command: (c: CareerCommand, onSuccess?: () => void) => Promise<void>;
@@ -23,7 +31,6 @@ export function JobsScope({
   const options = search.discovery!;
   const update = (discovery: DiscoveryOptions) => onChange({ ...search, discovery });
   const registry = view?.discovery?.registry ?? [];
-  const issues = view?.discovery?.coverage.filter((c) => c.error).length ?? 0;
   return (
     <section className="jobs-page">
       <div className="jobs-row">
@@ -133,16 +140,16 @@ export function JobsScope({
           </div>
         </div>
       </section>
+      <PipelineActivity
+        view={view?.discovery}
+        status={status}
+        lane="jobs"
+        command={command}
+        busy={busy}
+      />
       <section className="surface-card" aria-label="Collection health details">
         <div className="jobs-row">
-          <div>
-            <h2>Collection health</h2>
-            <p className="help-text">
-              {view?.discovery?.jobs ?? 0} unique jobs in run ·{' '}
-              {view?.discovery?.coverage.filter((c) => c.requests > 0).length ?? 0} sources checked
-              · {issues} source issues
-            </p>
-          </div>
+          <h2>Collection health</h2>
           <div className="button-row">
             <button onClick={() => setDialog('help')}>What do statuses mean?</button>
             <button onClick={() => setDialog('log')}>Request Log</button>

@@ -4,6 +4,7 @@ import type {
   CareerCommand,
   CareerViewSchema,
   DiscoveryViewSchema,
+  DiscoveryStatus,
   CompanyQuerySchema,
 } from '@rovdo/shared';
 import type { z } from 'zod';
@@ -28,20 +29,38 @@ const companyStages = [
   ['validate', 'Verifying live feeds'],
   ['register', 'Saving verified boards'],
 ];
+const waitingReason = {
+  'rate-limited': 'Source rate limit reached',
+  'retry-scheduled': 'Retry scheduled',
+  'request-timeout': 'Request timed out',
+  paused: 'Paused',
+  offline: 'Source offline',
+  'budget-exhausted': 'Request budget exhausted',
+};
 export function PipelineActivity({
   view,
   lane,
+  status,
   command,
   busy,
   onHealth,
 }: {
   view: Discovery | undefined;
   lane: 'jobs' | 'companies';
+  status?: DiscoveryStatus['jobs'] | undefined;
   command: Command;
   busy: boolean;
   onHealth?: () => void;
 }) {
-  const run = view?.run;
+  const currentStatus =
+    status &&
+    (status.run?.id === view?.run?.id
+      ? (status.progress?.sequence ?? -1) > (view?.progress?.sequence ?? -1)
+      : (status.progress?.sequence ?? -1) > (view?.progress?.sequence ?? -1) || !view?.run)
+      ? status
+      : undefined;
+  const run = currentStatus ? currentStatus.run : view?.run;
+  const progress = currentStatus ? currentStatus.progress : view?.progress;
   const issues = view?.coverage.filter((c) => c.error).length ?? 0;
   const active = run?.status === 'running';
   const action = (action: 'pause' | 'resume' | 'cancel') =>
@@ -64,7 +83,7 @@ export function PipelineActivity({
                   ? 'Collection in progress'
                   : 'Company discovery in progress'
                 : run.status === 'completed'
-                  ? issues
+                  ? issues || progress?.waiting.length
                     ? 'Collection finished with unavailable sources'
                     : 'Collection completed'
                   : `Collection ${run.status}`}
@@ -98,39 +117,61 @@ export function PipelineActivity({
           )}
         </div>
       </div>
-      <div
-        className="pipeline-segments"
-        aria-label={lane === 'jobs' ? 'Six job search stages' : 'Company discovery stages'}
-      >
-        {(lane === 'jobs' ? jobStages : companyStages).map(([id, label]) => {
-          const event = view?.events?.filter((e) => e.stage === id).at(-1);
-          return (
-            <div
-              key={id}
-              className={`pipeline-stage ${event?.status ?? 'queued'} ${active && event?.status === 'running' ? 'active' : ''}`}
-            >
-              <span>{label}</span>
-              <small>{event ? `${event.status} · ${event.count}` : 'Not run'}</small>
-            </div>
-          );
-        })}
-      </div>
       <div className="collection-counters">
-        <span>{view?.jobs ?? 0} unique jobs in this run</span>
-        {view?.metrics && (
+        {progress ? (
           <>
-            <span>{view.metrics.newJobs ?? 0} new jobs</span>
-            <span>{view.metrics.updatedJobs ?? 0} updated jobs</span>
-            <span>{view.metrics.knownBoards ?? 0} verified boards in inventory</span>
+            <span>{progress.employersChecked} employers checked</span>
+            <span>{progress.employersAdded} employers added</span>
+            <span>{progress.jobsAdded} new jobs</span>
+            <span>{progress.jobsUpdated} updated jobs</span>
+            <span>{progress.unchangedChecks} unchanged checks</span>
           </>
+        ) : (
+          <span>Outcome counts unavailable</span>
         )}
         <span>{view?.coverage.filter((c) => c.requests > 0).length ?? 0} sources checked</span>
-        <span>{issues} source issues</span>
-        <span>{view?.pending ?? 0} pending tasks</span>
       </div>
+      <p className="help-text">
+        {progress?.lastActivityAt == null
+          ? 'No recorded activity yet.'
+          : `Last activity ${dateLabel(progress.lastActivityAt)}`}
+      </p>
+      {!!progress?.waiting.length && (
+        <ul className="pipeline-waiting">
+          {progress.waiting.map(({ sourceId, reason, retryAt }) => (
+            <li key={`${sourceId}:${reason}`}>
+              {view?.registry.find((source) => source.id === sourceId)?.name ?? sourceId}
+              {' · '}
+              {waitingReason[reason]}
+              {retryAt !== null ? ` · Retry ${dateLabel(retryAt)}` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="jobs-row">
         <details>
           <summary>Activity details</summary>
+          <p className="help-text">
+            {view?.jobs ?? 0} unique jobs in this run · {issues} source issues ·{' '}
+            {view?.pending ?? 0} pending tasks
+          </p>
+          <div
+            className="pipeline-segments"
+            aria-label={lane === 'jobs' ? 'Six job search stages' : 'Company discovery stages'}
+          >
+            {(lane === 'jobs' ? jobStages : companyStages).map(([id, label]) => {
+              const event = view?.events?.filter((e) => e.stage === id).at(-1);
+              return (
+                <div
+                  key={id}
+                  className={`pipeline-stage ${event?.status ?? 'queued'} ${active && event?.status === 'running' ? 'active' : ''}`}
+                >
+                  <span>{label}</span>
+                  <small>{event ? `${event.status} · ${event.count}` : 'Not run'}</small>
+                </div>
+              );
+            })}
+          </div>
           {view?.events?.length ? (
             view.events.map((e) => (
               <p className="help-text" key={e.sequence}>
@@ -338,10 +379,12 @@ function SavedEmployerDirectory({ entries }: { entries: View['directory'] }) {
 }
 export function CompaniesWorkspace({
   view,
+  status,
   command,
   busy,
 }: {
   view: View | null;
+  status?: DiscoveryStatus['companies'] | undefined;
   command: Command;
   busy: boolean;
 }) {
@@ -431,6 +474,7 @@ export function CompaniesWorkspace({
       <PipelineActivity
         view={view?.companyDiscovery}
         lane="companies"
+        status={status}
         command={command}
         busy={busy}
       />

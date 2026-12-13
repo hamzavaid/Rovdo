@@ -5,6 +5,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import {
   APP_INFO_CHANNEL,
+  DISCOVERY_STATUS_CHANNEL,
+  DiscoveryStatusSchema,
   AppInfoSchema,
   BYOK_CHANNELS,
   ChatEventSchema,
@@ -80,6 +82,7 @@ const api: DesktopApi = Object.freeze<DesktopApi>({
       validated(IntelligenceCommandSchema, input),
       IntelligenceResultSchema,
     ),
+  discoveryStatus: () => invoke(DISCOVERY_STATUS_CHANNEL, {}, DiscoveryStatusSchema),
   careerCommand: (input) =>
     invoke(CAREER_CHANNEL, validated(CareerCommandSchema, input), CareerResultSchema),
   browserCommand: (input) =>

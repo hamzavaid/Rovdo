@@ -67,6 +67,17 @@ const initialState = () =>
     error: null,
     parserVersion: 'ats-v1',
   });
+type Compute = {
+  ats: import('@rovdo/job-sources').AtsCompute;
+  decode: NonNullable<Parameters<typeof fetchDiscoveryPage>[3]>;
+  normalize: (
+    records: Parameters<typeof normalizeDiscoveryJob>[0][],
+    source: Parameters<typeof normalizeDiscoveryJob>[1],
+    runId: string,
+    observedAt: number,
+    signal: AbortSignal,
+  ) => Promise<(Job | null)[]>;
+};
 export class GlobalDiscoveryEngine {
   private readonly lane: 'jobs' | 'companies';
   private get providers() {
@@ -87,16 +98,19 @@ export class GlobalDiscoveryEngine {
   // The rollback runs one bounded batch with the same leases and checkpoint format.
   private readonly dispatchVersion = process.env.ROVDO_DISCOVERY_DISPATCHER === 'v1' ? 1 : 2;
   private readonly transport: (url: string, options?: ReadOptions) => Promise<PublicResponse>;
+  private readonly compute: ((signal: AbortSignal) => Compute) | undefined;
   private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   constructor(
     private readonly store: CareerStore,
     options: {
       lane?: 'jobs' | 'companies';
+      compute?: (signal: AbortSignal) => Compute;
       transport?: (url: string, options?: ReadOptions) => Promise<PublicResponse>;
       sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
     } = {},
   ) {
     this.lane = options.lane ?? 'jobs';
+    this.compute = options.compute;
     this.transport = options.transport ?? readPublic;
     this.sleep =
       options.sleep ??
@@ -706,11 +720,21 @@ export class GlobalDiscoveryEngine {
     const signal = AbortSignal.any([parent, AbortSignal.timeout(60000)]);
     const baseRead = this.reader(run, task, signal);
     let observedAt = Date.now();
+    let requestTimedOut = false;
     const read: DiscoveryRead = async (url, headers) => {
-      const response = await baseRead(url, headers);
-      const observed = Number(response.headers['x-rovdo-observed-at']);
-      if (Number.isFinite(observed) && observed >= 0) observedAt = Math.min(observedAt, observed);
-      return response;
+      try {
+        const response = await baseRead(url, headers);
+        const observed = Number(response.headers['x-rovdo-observed-at']);
+        if (Number.isFinite(observed) && observed >= 0) observedAt = Math.min(observedAt, observed);
+        return response;
+      } catch (error) {
+        const code = typeof error === 'object' && error && 'code' in error ? error.code : null;
+        requestTimedOut ||=
+          (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) ||
+          code === 'ABORT_ERR' ||
+          code === 'ETIMEDOUT';
+        throw error;
+      }
     };
     try {
       this.assertActive(run, signal);
@@ -753,19 +777,9 @@ export class GlobalDiscoveryEngine {
           status: next ? 'pending' : 'done',
         });
       } else if (task.kind === 'provider') {
-        const page = await fetchDiscoveryPage(task.sourceId, task.payload, read);
+        const compute = this.compute?.(signal);
+        const page = await fetchDiscoveryPage(task.sourceId, task.payload, read, compute?.decode);
         this.assertActive(run, signal);
-        if (!page.warning && !page.next)
-          this.store.global.sourceSuccess(
-            task.sourceId,
-            observedAt,
-            observedAt +
-              (task.sourceId === 'remotive'
-                ? 21600000
-                : task.sourceId === 'himalayas'
-                  ? 86400000
-                  : 3600000),
-          );
         if (['wayback', 'common-crawl'].includes(task.sourceId))
           this.store.global.count(run.id, 'archiveRecords', page.rawRecords ?? page.records.length);
         if (page.warning && page.next) {
@@ -774,7 +788,7 @@ export class GlobalDiscoveryEngine {
             status: task.attempts < 3 ? 'pending' : 'blocked',
             attempts: task.attempts + 1,
             nextAt: Date.now() + Math.max(3600000, page.retryAfterMs ?? 0),
-            error: page.warning,
+            error: requestTimedOut ? 'REQUEST_TIMEOUT' : page.warning,
           });
           this.enqueue(
             run,
@@ -793,11 +807,23 @@ export class GlobalDiscoveryEngine {
         if (this.lane === 'jobs')
           this.store.global.event(run.id, 'verify', 'running', page.records.length);
         let parsed = 0;
+        let normalized: (Job | null)[] = [];
         for (const record of page.records) {
-          if (parsed++ % 8 === 0) {
+          if (parsed % 8 === 0) {
             await yieldTurn();
             this.assertActive(run, signal);
+            if (compute) {
+              normalized = await compute.normalize(
+                page.records.slice(parsed, parsed + 8),
+                { id: config.id, tenant: config.tenant },
+                run.id,
+                observedAt,
+                signal,
+              );
+              this.assertActive(run, signal);
+            }
           }
+          const position = parsed++ % 8;
           const url = canonicalUrl(record.url);
           const listing: DiscoveryListing = {
             id: sha256(run.id + url),
@@ -827,7 +853,9 @@ export class GlobalDiscoveryEngine {
             this.store.global.updateListing(run.id, url, 'resolved');
             continue;
           }
-          const job = normalizeDiscoveryJob(record, config, run.id, observedAt);
+          const job = compute
+            ? normalized[position]
+            : normalizeDiscoveryJob(record, config, run.id, observedAt);
           if (job) {
             jobs.push(job);
             this.store.global.updateListing(run.id, url, 'resolved');
@@ -863,6 +891,7 @@ export class GlobalDiscoveryEngine {
             () =>
               !run.collectionScope ||
               this.store.collectionScope()?.revision === run.collectionScope.revision,
+            task.id,
           );
         this.store.global.event(
           run.id,
@@ -882,6 +911,24 @@ export class GlobalDiscoveryEngine {
           )
             throw new Error('NON_ADVANCING_PAGE');
         }
+        if (
+          !page.warning &&
+          !page.next &&
+          !page.rejected &&
+          ['himalayas', 'remotive', 'wwr'].includes(source.adapter)
+        )
+          this.store.global.checkComplete(run.id, task.id);
+        if (!page.warning && !page.next)
+          this.store.global.sourceSuccess(
+            task.sourceId,
+            observedAt,
+            observedAt +
+              (task.sourceId === 'remotive'
+                ? 21600000
+                : task.sourceId === 'himalayas'
+                  ? 86400000
+                  : 3600000),
+          );
         this.store.global.saveTask({
           ...task,
           payload: page.next ? { ...page.next, lastPageHash: hash } : task.payload,
@@ -922,7 +969,10 @@ export class GlobalDiscoveryEngine {
             error instanceof OriginDeferred
               ? error.retryAt
               : Date.parse(new Date(Date.now() + 86400000).toISOString().slice(0, 10)),
-          error: task.error?.startsWith('ARCHIVE_') ? task.error : error.message,
+          error:
+            task.error?.startsWith('ARCHIVE_') || task.error === 'REQUEST_TIMEOUT'
+              ? task.error
+              : error.message,
         });
         this.store.global.note(run.id, task.sourceId, 'retrying', 0, 0, error.message);
         return;
@@ -1317,7 +1367,7 @@ export class GlobalDiscoveryEngine {
         contentHash = createHash('sha256').update(response.body).digest('hex');
         return response;
       },
-      { lightweight: true },
+      { lightweight: true, ...(this.compute ? { compute: this.compute(signal).ats } : {}) },
     );
     const priorBoard = this.store.global.board(boardKey);
     const state = task.payload.state
@@ -1342,10 +1392,13 @@ export class GlobalDiscoveryEngine {
       this.store.global.saveTask({ ...task, status: 'done', error: 'BOARD_OPTED_OUT' });
       return;
     }
-    this.store.global.boardEvent(run.id, boardKey, 'checked');
     if (page.status === 304) {
       if (!priorBoard?.complete) throw new Error('SCHEMA_DRIFT');
-      this.store.global.validateCompany(feed, observedAt, { complete: true });
+      this.store.global.validateCompany(feed, observedAt, {
+        complete: true,
+        progress: { runId: run.id, completeCheck: true },
+      });
+      this.store.global.boardEvent(run.id, boardKey, 'checked');
       this.store.global.boardEvent(run.id, boardKey, 'verified');
       this.store.global.recordFinderBoard(task.sourceId, boardKey);
       this.linkSnapshot(run, virtual.id, virtual.tenant);
@@ -1382,14 +1435,21 @@ export class GlobalDiscoveryEngine {
       this.scopedJobs(run, jobs),
       signal,
       () => !this.scopeChanged(run) && this.store.global.companyAllowed(feed),
+      boardKey,
     );
     this.assertActive(run, signal);
     this.store.global.validateCompany(feed, observedAt, {
       ...(contentHash ? { contentHash } : {}),
+      progress: {
+        runId: run.id,
+        completeCheck:
+          page.nextCursor === null && !page.quarantine?.length && !task.payload.partial,
+      },
       complete: page.nextCursor === null && !page.quarantine?.length && !task.payload.partial,
       ...(page.headers.etag ? { etag: page.headers.etag } : {}),
       ...(page.headers['last-modified'] ? { lastModified: page.headers['last-modified'] } : {}),
     });
+    this.store.global.boardEvent(run.id, boardKey, 'checked');
     this.store.global.boardEvent(run.id, boardKey, 'verified');
     this.store.global.recordFinderBoard(task.sourceId, boardKey);
     this.store.global.event(run.id, 'publish', 'complete', this.store.global.stats(run.id).jobs);
@@ -1462,11 +1522,9 @@ export class GlobalDiscoveryEngine {
   }
   view() {
     const runs = this.store.global.runs(0, this.lane);
-    const run =
-      this.store.global.runningRuns().find((r) => (r.lane ?? 'jobs') === this.lane) ??
-      runs[0] ??
-      null;
+    const run = this.store.global.currentRun(this.lane);
     return DiscoveryViewSchema.parse({
+      progress: this.store.global.progress(run),
       ...(run ? { metrics: this.store.global.metrics(run.id) } : {}),
       events: run ? this.store.global.events(run.id) : [],
       run,
