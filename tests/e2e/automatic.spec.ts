@@ -129,24 +129,25 @@ test('Search All Saved Companies collects fixture feeds without employer identif
     await entry.screenshot({ path: test.info().outputPath('source-directory-entry.png') });
     const settings = await page.evaluate(() => window.rovdo!.getSettings());
     expect(settings.ok && settings.settings.profiles.length).toBe(0);
-    const result = await page.evaluate(() =>
-      window.rovdo!.careerCommand({
-        op: 'view',
-        search: {
-          query: '',
-          company: '',
-          workMode: 'all',
-          savedOnly: false,
-          includeExcluded: false,
-        },
-      }),
-    );
-    expect(
-      result.ok &&
-        result.view.sources.every(
-          (s) => s.state.status === 'OK' || s.state.status === 'EMPTY_SOURCE',
-        ),
-    ).toBe(true);
+    // Three feeds can publish results before the independent empty feed finishes polling.
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const result = await window.rovdo!.careerCommand({
+            op: 'view',
+            summary: true,
+            search: {
+              query: '',
+              company: '',
+              workMode: 'all',
+              savedOnly: false,
+              includeExcluded: false,
+            },
+          });
+          return result.ok ? result.view.sources.map((s) => s.state.status).sort() : result.code;
+        }),
+      )
+      .toEqual(['EMPTY_SOURCE', 'OK', 'OK', 'OK']);
   } finally {
     await app.close();
   }
