@@ -124,23 +124,28 @@ test('filters and pages cached jobs, saves searches, tracks feedback and compare
     await page.getByRole('button', { name: 'Save search preset', exact: true }).click();
     await page.getByLabel('Preset name').fill('Collision preset');
     // Simulate a concurrent save after this editor loaded its list of names.
-    await page.evaluate(async () => {
-      const result = await window.rovdo!.careerCommand({
-        op: 'saveSearch',
-        name: 'Collision preset',
-        search: {
-          query: '',
-          company: '',
-          workMode: 'all',
-          savedOnly: false,
-          includeExcluded: false,
-        },
-      });
+    const collision = await page.evaluate(async () => {
+      const save = () =>
+        window.rovdo!.careerCommand({
+          op: 'saveSearch',
+          name: 'Collision preset',
+          search: {
+            query: '',
+            company: '',
+            workMode: 'all',
+            savedOnly: false,
+            includeExcluded: false,
+          },
+        });
+      const result = await save();
       if (!result.ok) throw new Error('Fixture search could not be saved');
+      return save();
     });
-    await page.getByRole('button', { name: 'Save preset', exact: true }).click();
-    await expect(page.getByLabel('Preset name')).toHaveValue('Collision preset');
-    await expect(page.getByRole('dialog')).toBeVisible();
+    expect(collision).toMatchObject({ ok: false, code: 'CAREER_ERROR' });
+    const presetDialog = page.getByRole('dialog', { name: 'Save search preset' });
+    await expect(presetDialog.getByRole('alert')).toHaveText(/A preset already uses this name/);
+    await expect(presetDialog.getByRole('button', { name: 'Save preset' })).toBeDisabled();
+    await expect(presetDialog.getByLabel('Preset name')).toHaveValue('Collision preset');
     await page.keyboard.press('Escape');
     await page.getByLabel('Location', { exact: true }).fill('');
     await nav.getByRole('button', { name: 'Scope & Collection', exact: true }).click();
