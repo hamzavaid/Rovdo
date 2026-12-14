@@ -20,6 +20,8 @@ it('shows a clickable real title, meaningful score snapshot and progressive acti
   });
   const html = renderToStaticMarkup(
     <JobCard
+      job={match.job}
+      matching={false}
       match={match}
       saved={false}
       marker={undefined}
@@ -52,6 +54,8 @@ it('shows qualification uncertainty independently of passed eligibility checks',
   match.checks = [{ rule: 'fixture', result: 'PASS', excerpt: 'Fixture', factIds: [] }];
   const html = renderToStaticMarkup(
     <JobCard
+      job={match.job}
+      matching={false}
       match={match}
       saved={false}
       marker={undefined}

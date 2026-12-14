@@ -58,7 +58,8 @@ test('Search All Saved Companies collects fixture feeds without employer identif
                       descriptionPlain: content,
                       jobUrl: 'https://employer.test/linear/1',
                       location: 'Remote',
-                      isRemote: true,
+                      isRemote: null,
+                      workplaceType: null,
                     },
                   ],
                 }

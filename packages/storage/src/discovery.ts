@@ -460,6 +460,7 @@ export class DiscoveryStore extends DiscoveryTelemetry {
   }
   companyPage(input: unknown = {}) {
     const q = CompanyQuerySchema.parse(input);
+    const companyRun = this.currentRun('companies');
     const base =
       'FROM company_inventory i LEFT JOIN company_board_state b ON b.identity=i.identity';
     const enabled =
@@ -480,15 +481,24 @@ export class DiscoveryStore extends DiscoveryTelemetry {
     if (q.status === 'disabled') clauses.push(`NOT (${enabled})`);
     if (q.status === 'due') clauses.push(due);
     if (q.status === 'pending') clauses.push('i.validated_at IS NULL');
+    if (q.status === 'verified' || q.status === 'newly-verified')
+      clauses.push('i.validated_at IS NOT NULL');
+    if (q.status === 'newly-verified') {
+      clauses.push(
+        "EXISTS (SELECT 1 FROM discovery_outcome o WHERE o.run_id=? AND o.kind='employer-added' AND o.identity=i.identity)",
+      );
+      values.push(companyRun?.id ?? '');
+    }
     const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : '';
     const total = Number(this.db.prepare(`SELECT COUNT(*) n ${base}${where}`).get(...values)!.n);
     const rows = this.db
-      .prepare(`SELECT i.identity ${base}${where} ORDER BY i.company,i.identity LIMIT ? OFFSET ?`)
+      .prepare(
+        `SELECT i.identity ${base}${where} ORDER BY ${q.status === 'newly-verified' ? 'i.validated_at DESC' : 'i.company'},i.identity LIMIT ? OFFSET ?`,
+      )
       .all(...values, q.limit, q.offset)
       .map((r) => this.board(String(r.identity))!);
     const count = (clause: string) =>
       Number(this.db.prepare(`SELECT COUNT(*) n ${base} WHERE ${clause}`).get()!.n);
-    const companyRun = this.currentRun('companies');
     return {
       rows,
       // Use durable first-verification outcomes so an ordinary refresh cannot appear as a new board.
@@ -498,7 +508,7 @@ export class DiscoveryStore extends DiscoveryTelemetry {
               `SELECT i.identity,i.company,i.tenant FROM discovery_outcome o
               JOIN company_inventory i ON i.identity=o.identity
               WHERE o.run_id=? AND o.kind='employer-added' AND i.validated_at IS NOT NULL
-              ORDER BY i.validated_at DESC,i.identity LIMIT 3`,
+              ORDER BY i.validated_at DESC,i.identity LIMIT 10`,
             )
             .all(companyRun.id)
             .map((row) => ({

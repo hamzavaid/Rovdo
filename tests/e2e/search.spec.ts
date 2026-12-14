@@ -247,11 +247,20 @@ test('filters and pages cached jobs, saves searches, tracks feedback and compare
     expect(await page.getByRole('dialog').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
       true,
     );
+    await page.getByText('Browse verified companies', { exact: true }).click();
+    await page.getByLabel('Add company filter', { exact: true }).fill('Verified Company 31');
+    await expect(
+      page.getByRole('option', { name: 'Verified Company 31', exact: true }),
+    ).toHaveCount(1);
     await page.screenshot({ path: test.info().outputPath('filters-compact-dark.png') });
     await page.getByText('More criteria', { exact: true }).click();
     await page.getByLabel('Eligibility constraint').selectOption('fail');
     await expect(page.getByLabel('Show excluded', { exact: true })).toBeChecked();
+    await page.getByLabel('Ignore user profile', { exact: true }).check();
+    await expect(page.getByLabel('Eligibility constraint')).toBeDisabled();
     await page.getByRole('button', { name: /^Show \d+ results/ }).click();
+    await expect(page.locator('.job-card')).toHaveCount(50);
+    await expect(page.locator('.job-score')).toHaveCount(0);
     await expect(
       page.locator('form').getByRole('button', { name: 'Find Jobs', exact: true }),
     ).toBeEnabled();

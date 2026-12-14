@@ -197,6 +197,9 @@ export function JobsWorkspace({
           setView((old) => ({
             ...r.view,
             matches: old?.matches ?? [],
+            ...(old?.unrankedJobs ? { unrankedJobs: old.unrankedJobs } : {}),
+            rankingPending: old?.rankingPending ?? 0,
+            rankingPreparing: old?.rankingPreparing ?? false,
             matchedCount: old?.matchedCount ?? r.view.matchedCount,
             comparisons: cmd.op === 'compare' ? r.view.comparisons : (old?.comparisons ?? []),
           }));
@@ -535,7 +538,7 @@ export function JobsWorkspace({
                     }
                   >
                     {[
-                      ['qualification', 'Best match'],
+                      ['qualification', search.ignoreProfile ? 'Text relevance' : 'Best match'],
                       ['newest', 'Newest'],
                       ['salary', 'Salary'],
                       ['company', 'Company'],
@@ -583,32 +586,28 @@ export function JobsWorkspace({
                 </section>
               ) : (
                 <div className="job-results">
-                  {view.unrankedJobs?.map((job) => (
-                    <article className="job-card job-card-v2" key={job.id}>
-                      <h2>{job.title}</h2>
-                      <p>
-                        {job.company} · {job.location || 'Location unknown'}
-                      </p>
-                      <small>Match pending</small>
-                    </article>
-                  ))}
-                  {view.matches.map((m) => (
+                  {[
+                    ...view.matches.map((match) => ({ job: match.job, match })),
+                    ...(view.unrankedJobs ?? []).map((job) => ({ job, match: undefined })),
+                  ].map(({ job, match }) => (
                     <JobCard
-                      key={m.job.id}
-                      match={m}
-                      saved={view.savedIds.includes(m.job.id)}
-                      marker={view.markers.find((k) => k.jobId === m.job.id)}
+                      key={job.id}
+                      job={job}
+                      match={search.ignoreProfile ? undefined : match}
+                      matching={!search.ignoreProfile}
+                      saved={view.savedIds.includes(job.id)}
+                      marker={view.markers.find((k) => k.jobId === job.id)}
                       rankings={view.rankingProfiles}
                       reviews={view.reviews}
                       compareId="builtin:technical-balanced"
                       command={command}
-                      onReview={() => setReview(m.job.id)}
+                      onReview={() => setReview(job.id)}
                       busy={busy}
                     />
                   ))}
                 </div>
               )}
-              {!!view?.comparisons.length && (
+              {!search.ignoreProfile && !!view?.comparisons.length && (
                 <section className="surface-card" aria-label="Ranking comparison">
                   {view.comparisons.map((m) => (
                     <p key={m.ranking?.configId}>
@@ -661,7 +660,6 @@ export function JobsWorkspace({
       )}
       {filters && (
         <JobsFilters
-          companySuggestions={view?.rankingJobs?.map((j) => j.company) ?? []}
           search={search}
           onChange={change}
           total={count}

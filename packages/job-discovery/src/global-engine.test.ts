@@ -15,6 +15,34 @@ const response = (raw: unknown, status = 200): PublicResponse => ({
         ),
   ),
 });
+it('reports missing Ashby boards under Ashby and does not retry a 404', async () => {
+  const store = new CareerStore(':memory:');
+  store.saveCollectionScope({ version: 1, countries: ['US'], origin: 'user' });
+  const feed = { ats: 'ashby', tenant: 'missing', region: 'global' };
+  store.global.rememberCompany(feed, 'Missing Board', 'https://jobs.ashbyhq.com/missing', 1);
+  const engine = new GlobalDiscoveryEngine(store, {
+    sleep: async () => {},
+    transport: async () => response({}, 404),
+  });
+  try {
+    const run = engine.start({ sourceIds: ['ashby'], overrides: {} });
+    for (let i = 0; i < 4; i++) await engine.tick();
+    expect(store.global.board('ashby:missing:global')).toMatchObject({
+      health: 'HTTP_404',
+      failures: 1,
+    });
+    expect(store.global.run(run).status).toBe('completed');
+    expect(store.global.coverage(run)).toContainEqual(
+      expect.objectContaining({ sourceId: 'ashby', status: 'blocked', error: 'HTTP_404' }),
+    );
+    const requests = store.global.requests('jobs', 'ashby');
+    expect(requests.total).toBe(1);
+    expect(requests.rows[0]).toMatchObject({ status: 404, error: 'HTTP_404' });
+  } finally {
+    await engine.shutdown();
+    store.close();
+  }
+});
 it('discovers an unsaved employer via an index, follows a supported ATS and scores without AI', async () => {
   const store = new CareerStore(':memory:');
   store.saveCollectionScope({ version: 1, countries: ['US', 'CA', 'GB', 'DE'], origin: 'user' });

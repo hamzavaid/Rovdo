@@ -1,21 +1,64 @@
 /** One immediate, local-result filter surface; no source switches or network calls. */
 import type { JobSearch } from '@rovdo/shared';
 import { ProfileDialog } from './ProfileDialog';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Pager } from './JobsCollection';
 export function JobsFilters({
   search,
   onChange,
   onClose,
   total,
-  companySuggestions = [],
 }: {
   search: JobSearch;
   onChange: (s: JobSearch) => void;
   onClose: () => void;
   total: number;
-  companySuggestions?: string[];
 }) {
   const [companyInput, setCompanyInput] = useState('');
+  const [companyOffset, setCompanyOffset] = useState(0);
+  const [companyPage, setCompanyPage] = useState<{ names: string[]; total: number }>();
+  const [companyError, setCompanyError] = useState(false);
+  useEffect(() => {
+    let stale = false;
+    const timer = setTimeout(() => {
+      void window
+        .rovdo!.careerCommand({
+          op: 'companyPage',
+          query: {
+            status: 'verified',
+            query: companyInput.trim(),
+            offset: companyOffset,
+            limit: 25,
+            provider: 'all',
+          },
+        })
+        .then((result) => {
+          if (stale) return;
+          const page = result.ok ? result.view.companyPage : undefined;
+          setCompanyPage(
+            page
+              ? {
+                  names: [...new Set(page.rows.map((board) => board.company).filter(Boolean))],
+                  total: page.total,
+                }
+              : undefined,
+          );
+          setCompanyError(!page);
+        })
+        .catch(() => {
+          if (!stale) setCompanyError(true);
+        });
+    }, 200);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [companyInput, companyOffset]);
+  function updateCompanyInput(value: string) {
+    setCompanyInput(value);
+    setCompanyOffset(0);
+    setCompanyPage(undefined);
+  }
   const set = (key: keyof JobSearch, value: unknown) =>
     onChange({ ...search, [key]: value, offset: 0 });
   const select = (key: keyof JobSearch, label: string, values: string[]) => (
@@ -104,7 +147,7 @@ export function JobsFilters({
               <input
                 list="indexed-company-choices"
                 value={companyInput}
-                onChange={(e) => setCompanyInput(e.target.value)}
+                onChange={(e) => updateCompanyInput(e.target.value)}
                 maxLength={200}
                 placeholder="Exact company name"
                 onKeyDown={(e) => {
@@ -114,14 +157,14 @@ export function JobsFilters({
                       set('companies', [
                         ...new Set([...(search.companies ?? []), companyInput.trim()]),
                       ]);
-                      setCompanyInput('');
+                      updateCompanyInput('');
                     }
                   }
                 }}
               />
             </label>
             <datalist id="indexed-company-choices">
-              {[...new Set(companySuggestions)].map((c) => (
+              {companyPage?.names.map((c) => (
                 <option key={c} value={c} />
               ))}
             </datalist>
@@ -129,12 +172,31 @@ export function JobsFilters({
               disabled={!companyInput.trim() || (search.companies?.length ?? 0) >= 100}
               onClick={() => {
                 set('companies', [...new Set([...(search.companies ?? []), companyInput.trim()])]);
-                setCompanyInput('');
+                updateCompanyInput('');
               }}
             >
               Add company
             </button>
           </div>
+          <details>
+            <summary>Browse verified companies</summary>
+            {companyError && <p role="alert">Unable to load verified companies.</p>}
+            <label>
+              Verified company
+              <select value="" onChange={(event) => updateCompanyInput(event.target.value)}>
+                <option value="">Choose a company</option>
+                {companyPage?.names.map((name) => (
+                  <option key={name}>{name}</option>
+                ))}
+              </select>
+            </label>
+            <Pager
+              offset={companyOffset}
+              size={25}
+              total={companyPage?.total ?? 0}
+              onChange={setCompanyOffset}
+            />
+          </details>
           <div className="jobs-chips">
             {search.companies?.map((c) => (
               <button
@@ -208,6 +270,7 @@ export function JobsFilters({
             <input
               type="checkbox"
               checked={search.includeExcluded}
+              disabled={search.ignoreProfile}
               onChange={(e) =>
                 onChange({
                   ...search,
@@ -219,6 +282,14 @@ export function JobsFilters({
               }
             />
             Show excluded
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={search.ignoreProfile ?? false}
+              onChange={(e) => set('ignoreProfile', e.target.checked || undefined)}
+            />
+            Ignore user profile
           </label>
         </div>
       </section>
@@ -265,6 +336,7 @@ export function JobsFilters({
           <label>
             Eligibility constraint
             <select
+              disabled={search.ignoreProfile}
               value={search.eligibility ?? 'all'}
               onChange={(e) =>
                 onChange({

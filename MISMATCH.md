@@ -19,6 +19,10 @@ The November 22 coverage record holds 9,957 directory entries, 9,924 recognized 
 
 The initial dependency audit reported one critical transitive `cross-spawn` finding and nine moderate findings. Updating the pinned ESLint tooling and locking `cross-spawn` 7.1.2 and `minimatch` 11.0.13 cleared the dependency gate. `npm audit --audit-level=high` exited 0 and reported zero vulnerabilities. [Ticket #8](https://github.com/hamzavaid/Rovdo/issues/8)
 
+## Ashby board diagnostics (2026-12-13)
+
+The Ashby adapter now accepts null `workplaceType` and `isRemote` fields and uses the existing work-mode evidence or unknown fallback. The discovery engine reports missing ATS boards as `HTTP_404`, stops retrying them in that run, and attributes board requests and failures to the ATS provider. Other malformed responses still report `SCHEMA_DRIFT`. A new search can recheck blocked boards after a restart into the updated build.
+
 ## Discovery responsiveness and outcome progress for #6 and #7 (2026-12-12)
 
 Rank batches, public feed decoding, ATS normalization and search-metadata extraction
@@ -251,6 +255,14 @@ not establish a green repository-wide gate or hosted CI run.
 - Actual: The country dialog mounted on every Jobs page when a delayed view response arrived. The native modal made the ranking form inert, so keyboard edits were ignored and the Save button incorrectly appeared to stay enabled for an under-allocated draft.
 - Resolution: Show the one-time prompt only on Find Jobs. Returning there still asks for unresolved geography; dismissal and saved country settings retain their existing behavior. No ranking/scoring, IPC, schema or storage contract changed.
 - Verification: The new no-dialog assertion failed before the fix. After the fix, the existing ranking flow verifies that edits persist, a 95-point allocation disables Save, keyboard reallocation restores 100 points, and returning to Find Jobs still prompts for countries. The ranking and geography Electron scenarios passed, including the full suite.
+
+## MM-006: Jobs view shifts during matching and company verification progress is hard to read
+
+- **Reported behavior.** While Find Jobs displays matching progress, cards change shape or shift during interaction. Company verification can appear slow, and the verification count can exceed the number of names shown.
+- **Confirmed causes.** Scored results replaced pending rows rendered by a different component. Action responses also dropped pending rows before the next refresh. The All Filters picker used employers from the ranking-preview sample. The verification banner showed three recent names alongside the full run total.
+- **Changes.** Pending and scored results share a card and job key. **Ignore user profile** uses indexed search and explicit filters without qualification scoring or exclusions. The company picker searches and pages through verified boards. The banner shows up to ten recent verifications, enough to name all seven in the reported case, with a link to the full paginated list for larger runs.
+- **Verification speed.** A read-only queue sample contained thousands of pending tasks and a task deferred for `DAILY_BUDGET`. The scheduler shares three request slots with foreground search, allows one background request at a time, and caps live validation at 128 requests per UTC day. One board can require multiple requests. The directory now uses a compact response. Live verification throughput and residual ranking reordering still need representative measurement.
+- **Verification.** The Windows `npm run check` exited 0 with 681 unit and integration tests and 25 desktop tests passing. Eight unit tests and one opt-in desktop test were skipped. Tests exercised profile-free results, lookup of a verified employer outside the ranking preview, the full newly verified list, and responsiveness under fixture collection. `npm audit --audit-level=high` reported zero vulnerabilities.
 
 ## Current regression verification (2026-11-14)
 

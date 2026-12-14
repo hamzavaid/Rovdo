@@ -15,6 +15,30 @@ const source = (ats: SourceConfig['ats']): SourceConfig => ({
   priority: 0,
   missingGracePolls: 3,
 });
+it('keeps Ashby postings with a null workplace type and respects explicit remote evidence', () => {
+  const adapter = new AtsAdapter(source('ashby'));
+  const posting = {
+    title: 'Engineer',
+    location: 'New York',
+    jobUrl: 'https://employer.test/jobs/1',
+    descriptionPlain: 'TypeScript required',
+    workplaceType: null,
+    isRemote: null,
+  };
+  const result = adapter.computeBody({
+    kind: 'page',
+    body: Buffer.from(JSON.stringify({ jobs: [posting, { ...posting, id: '2', isRemote: true }] })),
+    url: 'https://api.ashbyhq.com/posting-api/job-board/fixture',
+  });
+  expect(result).toMatchObject({
+    returned: 2,
+    jobs: [
+      { workMode: 'unknown', parserVersion: 'ashby-v2' },
+      { workMode: 'remote', parserVersion: 'ashby-v2' },
+    ],
+    quarantine: [],
+  });
+});
 it('uses specific robots groups before wildcard, combines exact groups and compares URI octets including queries', () => {
   expect(
     robotsAllow('User-agent: Rovdo\nDisallow: /\nUser-agent: *\nAllow: /jobs', '/jobs/1'),

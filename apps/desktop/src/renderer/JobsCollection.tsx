@@ -45,6 +45,7 @@ export function PipelineActivity({
   busy,
   onHealth,
   newlyVerified,
+  onNewlyVerified,
 }: {
   view: Discovery | undefined;
   lane: 'jobs' | 'companies';
@@ -53,6 +54,7 @@ export function PipelineActivity({
   busy: boolean;
   onHealth?: () => void;
   newlyVerified?: NonNullable<View['companyPage']>['newlyVerified'] | undefined;
+  onNewlyVerified?: () => void;
 }) {
   const currentStatus =
     status &&
@@ -131,6 +133,11 @@ export function PipelineActivity({
                 <li key={board.identity}>{board.company || board.tenant}</li>
               ))}
             </ul>
+          )}
+          {onNewlyVerified && progress.employersAdded > (newlyVerified?.length ?? 0) && (
+            <button className="text-action" onClick={onNewlyVerified}>
+              View all {progress.employersAdded} newly verified boards
+            </button>
           )}
         </div>
       )}
@@ -506,6 +513,16 @@ export function CompaniesWorkspace({
           command={command}
           busy={busy}
           newlyVerified={page?.newlyVerified}
+          onNewlyVerified={() => {
+            setQuery({
+              query: '',
+              provider: 'all',
+              status: 'newly-verified',
+              offset: 0,
+              limit: 25,
+            });
+            setBoardListOpen(true);
+          }}
         />
         <div className="collection-counters">
           {[
@@ -520,6 +537,7 @@ export function CompaniesWorkspace({
         </div>
         <details
           className="company-list"
+          open={boardListOpen}
           onToggle={(event) => setBoardListOpen(event.currentTarget.open)}
         >
           <summary>Browse and test boards</summary>
@@ -578,8 +596,18 @@ export function CompaniesWorkspace({
                       })
                     }
                   >
-                    {['all', 'enabled', 'disabled', 'due', 'pending'].map((v) => (
-                      <option key={v}>{v}</option>
+                    {[
+                      ['all', 'All boards'],
+                      ['verified', 'Verified'],
+                      ['newly-verified', 'Newly verified this run'],
+                      ['enabled', 'Enabled'],
+                      ['disabled', 'Disabled'],
+                      ['due', 'Due'],
+                      ['pending', 'Pending verification'],
+                    ].map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
                     ))}
                   </select>
                 </label>

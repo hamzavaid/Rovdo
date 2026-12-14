@@ -3,11 +3,13 @@ import type { ReactNode, MouseEvent } from 'react';
 import { rankingLabel } from './jobs-state';
 import { useState } from 'react';
 import { eligibilityOutcome } from '@rovdo/career';
-import type { CareerCommand, CareerViewSchema, JobMatch, RankingProfile } from '@rovdo/shared';
+import type { CareerCommand, CareerViewSchema, Job, JobMatch, RankingProfile } from '@rovdo/shared';
 import type { z } from 'zod';
 type View = z.infer<typeof CareerViewSchema>;
 export function JobCard({
+  job,
   match: m,
+  matching,
   saved,
   marker,
   rankings,
@@ -17,7 +19,9 @@ export function JobCard({
   onReview,
   busy,
 }: {
-  match: JobMatch;
+  job: Job;
+  match?: JobMatch | undefined;
+  matching: boolean;
   saved: boolean;
   marker: View['markers'][number] | undefined;
   rankings: readonly RankingProfile[];
@@ -27,17 +31,17 @@ export function JobCard({
   onReview: () => void;
   busy: boolean;
 }) {
-  const url = m.job.canonicalUrl;
-  const eligibility = eligibilityOutcome(m);
+  const url = job.canonicalUrl;
+  const eligibility = m ? eligibilityOutcome(m) : null;
   const verified =
-    m.job.activeStatus === 'open' &&
-    (m.job.discovery
-      ? m.job.discovery.kind === 'employer' && m.job.discovery.availability === 'verified'
-      : ['greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workable'].includes(m.job.source) &&
-        m.job.provenance.length > 0);
+    job.activeStatus === 'open' &&
+    (job.discovery
+      ? job.discovery.kind === 'employer' && job.discovery.availability === 'verified'
+      : ['greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workable'].includes(job.source) &&
+        job.provenance.length > 0);
   const checked =
-    m.job.discovery?.checkedAt ??
-    (verified ? Math.max(...m.job.provenance.map((p) => p.collectedAt)) : null);
+    job.discovery?.checkedAt ??
+    (verified ? Math.max(...job.provenance.map((p) => p.collectedAt)) : null);
   const [notes, setNotes] = useState<string | null>(null);
   const link = (children: ReactNode, className?: string) =>
     !verified ? (
@@ -50,23 +54,23 @@ export function JobCard({
         href={url}
         onClick={(e: MouseEvent<HTMLAnchorElement>) => {
           e.preventDefault();
-          void command({ op: 'openJob', jobId: m.job.id });
+          void command({ op: 'openJob', jobId: job.id });
         }}
       >
         {children}
       </a>
     );
-  const legacy = m.ranking?.method === 'legacy-v1' || !m.ranking;
+  const legacy = m?.ranking?.method === 'legacy-v1' || !m?.ranking;
   const method =
-    (rankings.find((p) => p.id === m.ranking?.configId)
-      ? rankingLabel(rankings.find((p) => p.id === m.ranking?.configId)!)
+    (rankings.find((p) => p.id === m?.ranking?.configId)
+      ? rankingLabel(rankings.find((p) => p.id === m?.ranking?.configId)!)
       : null) ??
     (legacy
       ? 'Legacy v1'
-      : m.ranking?.method === 'technical-v2'
+      : m?.ranking?.method === 'technical-v2'
         ? 'Technical qualification'
         : 'Opportunity fit');
-  const salary = m.job.salary;
+  const salary = job.salary;
   const amount = (n: number | null) =>
     n === null
       ? 'Unknown'
@@ -82,47 +86,53 @@ export function JobCard({
         <div>
           <div className="job-employer">
             <span className="company-mark" aria-hidden="true">
-              {m.job.company
+              {job.company
                 .split(/\s+/)
                 .slice(0, 2)
                 .map((s) => s[0])
                 .join('')
                 .toUpperCase()}
             </span>
-            <strong>{m.job.company}</strong>
-            {(marker?.seenAt ?? 0) < m.job.firstSeenAt && (
+            <strong>{job.company}</strong>
+            {(marker?.seenAt ?? 0) < job.firstSeenAt && (
               <span className="new-badge">Newly discovered</span>
             )}
-            {!!m.job.contentChangedAt &&
-              m.job.contentChangedAt > m.job.firstSeenAt &&
-              m.job.contentChangedAt > (marker?.seenAt ?? 0) && (
+            {!!job.contentChangedAt &&
+              job.contentChangedAt > job.firstSeenAt &&
+              job.contentChangedAt > (marker?.seenAt ?? 0) && (
                 <span className="new-badge">Recently updated</span>
               )}
           </div>
-          <h2>{link(m.job.title, 'job-title-link')}</h2>
+          <h2>{link(job.title, 'job-title-link')}</h2>
           <div className="job-meta">
-            <span>{m.job.location || 'Location unknown'}</span>
-            <span>{m.job.workMode}</span>
+            <span>{job.location || 'Location unknown'}</span>
+            <span>{job.workMode}</span>
             {salary && (
               <span>
                 {salary.currency} {amount(salary.min)} - {amount(salary.max)} / {period}
               </span>
             )}
             <span>
-              {m.job.postedAt
-                ? `Posted ${new Date(m.job.postedAt).toLocaleDateString()}`
+              {job.postedAt
+                ? `Posted ${new Date(job.postedAt).toLocaleDateString()}`
                 : 'Posting date unknown'}
             </span>
           </div>
         </div>
-        <aside className="job-score" aria-label={`${method} score`}>
-          <small>Match score</small>
-          <strong>
-            {m.score.toFixed(1)} <span>/ 100</span>
-          </strong>
-          <meter min={0} max={100} value={m.score} aria-label="Match score out of 100" />
-          <small>{method}</small>
-        </aside>
+        {m ? (
+          <aside className="job-score" aria-label={`${method} score`}>
+            <small>Match score</small>
+            <strong>
+              {m.score.toFixed(1)} <span>/ 100</span>
+            </strong>
+            <meter min={0} max={100} value={m.score} aria-label="Match score out of 100" />
+            <small>{method}</small>
+          </aside>
+        ) : matching ? (
+          <aside className="job-score job-score-pending">
+            <small>Match pending</small>
+          </aside>
+        ) : null}
       </header>
       <div className="job-card-actions">
         {verified ? (
@@ -137,7 +147,7 @@ export function JobCard({
           className="save-job-button"
           disabled={busy}
           aria-pressed={saved}
-          onClick={() => void command({ op: 'saveJob', jobId: m.job.id, saved: !saved })}
+          onClick={() => void command({ op: 'saveJob', jobId: job.id, saved: !saved })}
         >
           {saved ? 'Remove saved opportunity' : 'Save opportunity'}
         </button>
@@ -155,15 +165,18 @@ export function JobCard({
       <p
         className={`compact-eligibility fit-badge ${eligibility === 'FAIL' ? 'failed' : eligibility === 'UNKNOWN' ? 'review' : 'passed'}`}
       >
-        {eligibility === 'FAIL'
-          ? 'Excluded by hard requirement'
-          : eligibility === 'UNKNOWN'
-            ? 'Eligibility needs review'
-            : 'Published checks passed'}
+        {eligibility === null
+          ? null
+          : eligibility === 'FAIL'
+            ? 'Excluded by hard requirement'
+            : eligibility === 'UNKNOWN'
+              ? 'Eligibility needs review'
+              : 'Published checks passed'}
         {marker?.applied && (
           <>
             {' '}
-            / <span>Applied</span>
+            {eligibility && '/ '}
+            <span>Applied</span>
           </>
         )}
       </p>
@@ -178,7 +191,7 @@ export function JobCard({
                 onChange={(e) =>
                   void command({
                     op: 'markJob',
-                    jobId: m.job.id,
+                    jobId: job.id,
                     applicationStatus: e.target.value as
                       | 'not-applied'
                       | 'applied'
@@ -205,7 +218,7 @@ export function JobCard({
             <button
               disabled={busy || notes === null || notes === (marker?.notes ?? '')}
               onClick={() =>
-                void command({ op: 'markJob', jobId: m.job.id, notes: notes ?? '' }, () =>
+                void command({ op: 'markJob', jobId: job.id, notes: notes ?? '' }, () =>
                   setNotes(null),
                 )
               }
@@ -214,40 +227,44 @@ export function JobCard({
             </button>
           </section>
         )}
-        <section className="job-fit-snapshot" aria-label="Job fit snapshot">
-          <div>
-            <small>Eligibility</small>
-            <strong
-              className={`fit-badge ${eligibility === 'FAIL' ? 'failed' : eligibility === 'UNKNOWN' ? 'review' : 'passed'}`}
-            >
-              {eligibility === 'FAIL'
-                ? 'Excluded by hard requirement'
-                : eligibility === 'UNKNOWN'
-                  ? 'Eligibility needs review'
-                  : 'Published checks passed'}
-            </strong>
-          </div>
-          <div>
-            <small>Evidence confidence</small>
-            <strong>{Math.round(m.confidence * 100)}%</strong>
-            <span>{m.matchedSkills.length} verified skill matches</span>
-            {m.review && eligibility === 'PASS' && <span>Qualification evidence needs review</span>}
-          </div>
-          <div>
-            <small>Required-skill coverage</small>
-            <strong>
-              {legacy
-                ? 'Not assessed by Legacy v1'
-                : `${Math.round((m.ranking?.requiredCoverage ?? 0) * 100)}%`}
-            </strong>
-            <span>
-              {m.ranking?.preferenceScore === null || m.ranking?.preferenceScore === undefined
-                ? 'Preference fit unknown'
-                : `Preference fit ${m.ranking.preferenceScore}%`}
-            </span>
-          </div>
-        </section>
-        {m.ranking?.assessment && !m.ranking.assessment.complete && (
+        {m && (
+          <section className="job-fit-snapshot" aria-label="Job fit snapshot">
+            <div>
+              <small>Eligibility</small>
+              <strong
+                className={`fit-badge ${eligibility === 'FAIL' ? 'failed' : eligibility === 'UNKNOWN' ? 'review' : 'passed'}`}
+              >
+                {eligibility === 'FAIL'
+                  ? 'Excluded by hard requirement'
+                  : eligibility === 'UNKNOWN'
+                    ? 'Eligibility needs review'
+                    : 'Published checks passed'}
+              </strong>
+            </div>
+            <div>
+              <small>Evidence confidence</small>
+              <strong>{Math.round(m.confidence * 100)}%</strong>
+              <span>{m.matchedSkills.length} verified skill matches</span>
+              {m.review && eligibility === 'PASS' && (
+                <span>Qualification evidence needs review</span>
+              )}
+            </div>
+            <div>
+              <small>Required-skill coverage</small>
+              <strong>
+                {legacy
+                  ? 'Not assessed by Legacy v1'
+                  : `${Math.round((m?.ranking?.requiredCoverage ?? 0) * 100)}%`}
+              </strong>
+              <span>
+                {m?.ranking?.preferenceScore === null || m?.ranking?.preferenceScore === undefined
+                  ? 'Preference fit unknown'
+                  : `Preference fit ${m.ranking.preferenceScore}%`}
+              </span>
+            </div>
+          </section>
+        )}
+        {m?.ranking?.assessment && !m.ranking.assessment.complete && (
           <p role="note" className="help-text">
             {m.ranking.assessment.status === 'not-published'
               ? 'Qualification requirements were not published; automatic shortlisting is unavailable.'
@@ -273,7 +290,7 @@ export function JobCard({
             onClick={() =>
               void command({
                 op: 'markJob',
-                jobId: m.job.id,
+                jobId: job.id,
                 feedback: marker?.feedback === 'relevant' ? 'none' : 'relevant',
               })
             }
@@ -285,7 +302,7 @@ export function JobCard({
             <div className="job-action-menu">
               <button
                 onClick={() =>
-                  void command({ op: 'markJob', jobId: m.job.id, applied: !marker?.applied })
+                  void command({ op: 'markJob', jobId: job.id, applied: !marker?.applied })
                 }
               >
                 {marker?.applied ? 'Clear applied marker' : 'Mark as applied'}
@@ -293,39 +310,41 @@ export function JobCard({
               <button
                 aria-pressed={marker?.feedback === 'irrelevant'}
                 onClick={() =>
-                  void command({ op: 'markJob', jobId: m.job.id, feedback: 'irrelevant' })
+                  void command({ op: 'markJob', jobId: job.id, feedback: 'irrelevant' })
                 }
               >
                 Irrelevant
               </button>
               <button
-                onClick={() => void command({ op: 'markJob', jobId: m.job.id, feedback: 'none' })}
+                onClick={() => void command({ op: 'markJob', jobId: job.id, feedback: 'none' })}
               >
                 Clear feedback
               </button>
-              <button onClick={() => void command({ op: 'markJob', jobId: m.job.id, seen: true })}>
+              <button onClick={() => void command({ op: 'markJob', jobId: job.id, seen: true })}>
                 Mark as read
               </button>
-              <button
-                onClick={() =>
-                  void command({
-                    op: 'compare',
-                    jobId: m.job.id,
-                    rankingIds: [
-                      ...new Set([
-                        m.ranking?.configId ?? 'builtin:technical-balanced',
-                        compareId,
-                        m.ranking?.configId === 'builtin:technical-balanced'
-                          ? 'builtin:legacy-v1'
-                          : 'builtin:technical-balanced',
-                      ]),
-                    ].slice(0, 2),
-                  })
-                }
-              >
-                Compare ranking methods
-              </button>
-              {saved && !m.excluded && (
+              {m && (
+                <button
+                  onClick={() =>
+                    void command({
+                      op: 'compare',
+                      jobId: job.id,
+                      rankingIds: [
+                        ...new Set([
+                          m?.ranking?.configId ?? 'builtin:technical-balanced',
+                          compareId,
+                          m?.ranking?.configId === 'builtin:technical-balanced'
+                            ? 'builtin:legacy-v1'
+                            : 'builtin:technical-balanced',
+                        ]),
+                      ].slice(0, 2),
+                    })
+                  }
+                >
+                  Compare ranking methods
+                </button>
+              )}
+              {saved && m && !m.excluded && (
                 <button onClick={onReview}>Preview optional AI review</button>
               )}
             </div>
@@ -333,78 +352,84 @@ export function JobCard({
         </div>
         <div className="job-card-explanation">
           <p className="job-credit">
-            Source: {link(m.job.discovery?.sourceName ?? m.job.source)}{' '}
+            Source: {link(job.discovery?.sourceName ?? job.source)}{' '}
             <span className="verification-badge">
               {verified ? 'verified' : 'unverified'} posting
             </span>
           </p>
           <details>
-            <summary>Eligibility, ranking and provenance</summary>
-            <p>Matched skills: {m.matchedSkills.join(', ') || 'None verified'}</p>
-            <p>Qualification gaps: {m.gaps.join(', ') || 'No explicit gaps extracted'}</p>
-            {m.ranking && (
+            <summary>{m ? 'Eligibility, ranking and provenance' : 'Provenance'}</summary>
+            {m && (
               <>
-                <p>
-                  Configuration {m.ranking.configId} revision {m.ranking.configRevision} / taxonomy{' '}
-                  {m.ranking.taxonomyVersion}
-                  {' / requirements '}
-                  {m.ranking.parserVersion} / evidence {m.ranking.evidenceVersion}
-                  {' / as of '}
-                  {m.ranking.asOf}
-                </p>
-                <table className="ranking-breakdown">
-                  <thead>
-                    <tr>
-                      <th>Component</th>
-                      <th>Match</th>
-                      <th>Active weight</th>
-                      <th>Points</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {m.ranking.components.map((c) => (
-                      <tr key={c.name}>
-                        <td>{c.name}</td>
-                        <td>{c.value === null ? 'Inactive' : `${Math.round(c.value * 100)}%`}</td>
-                        <td>{(c.activeWeight * 100).toFixed(1)}%</td>
-                        <td>{c.contribution.toFixed(2)}</td>
-                      </tr>
+                <p>Matched skills: {m.matchedSkills.join(', ') || 'None verified'}</p>
+                <p>Qualification gaps: {m.gaps.join(', ') || 'No explicit gaps extracted'}</p>
+                {m.ranking && (
+                  <>
+                    <p>
+                      Configuration {m.ranking.configId} revision {m.ranking.configRevision} /
+                      taxonomy {m.ranking.taxonomyVersion}
+                      {' / requirements '}
+                      {m.ranking.parserVersion} / evidence {m.ranking.evidenceVersion}
+                      {' / as of '}
+                      {m.ranking.asOf}
+                    </p>
+                    <table className="ranking-breakdown">
+                      <thead>
+                        <tr>
+                          <th>Component</th>
+                          <th>Match</th>
+                          <th>Active weight</th>
+                          <th>Points</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {m.ranking.components.map((c) => (
+                          <tr key={c.name}>
+                            <td>{c.name}</td>
+                            <td>
+                              {c.value === null ? 'Inactive' : `${Math.round(c.value * 100)}%`}
+                            </td>
+                            <td>{(c.activeWeight * 100).toFixed(1)}%</td>
+                            <td>{c.contribution.toFixed(2)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {m.ranking.requirements.map((r) => (
+                      <p key={r.id}>
+                        {r.importance}: {r.excerpt} / {Math.round(r.strength * 100)}
+                        {'% / '}
+                        {r.explanation}
+                        {r.matchedSkillId ? ` / satisfied by ${r.matchedSkillId}` : ''} / evidence{' '}
+                        {r.evidenceIds.join(', ') || 'missing'}
+                      </p>
                     ))}
-                  </tbody>
-                </table>
-                {m.ranking.requirements.map((r) => (
-                  <p key={r.id}>
-                    {r.importance}: {r.excerpt} / {Math.round(r.strength * 100)}
-                    {'% / '}
-                    {r.explanation}
-                    {r.matchedSkillId ? ` / satisfied by ${r.matchedSkillId}` : ''} / evidence{' '}
-                    {r.evidenceIds.join(', ') || 'missing'}
-                  </p>
+                  </>
+                )}
+                <ul>
+                  {m.checks.map((c, i) => (
+                    <li key={i}>
+                      {c.result} · {c.rule}: {c.excerpt}
+                    </li>
+                  ))}
+                </ul>
+                <p>
+                  Profile v{m.profileVersion} · {m.scorerVersion}
+                  {' · BM25 '}
+                  {m.bm25Raw.toFixed(6)} (lower is more relevant)
+                </p>
+                {m.reasons.map((r, i) => (
+                  <p key={i}>{r}</p>
                 ))}
               </>
             )}
-            <ul>
-              {m.checks.map((c, i) => (
-                <li key={i}>
-                  {c.result} · {c.rule}: {c.excerpt}
-                </li>
-              ))}
-            </ul>
             <p>
-              Profile v{m.profileVersion} · {m.scorerVersion}
-              {' · BM25 '}
-              {m.bm25Raw.toFixed(6)} (lower is more relevant)
-            </p>
-            {m.reasons.map((r, i) => (
-              <p key={i}>{r}</p>
-            ))}
-            <p>
-              {m.job.duplicateGroup
+              {job.duplicateGroup
                 ? 'Possible duplicate or employer conflict: review required.'
                 : 'No duplicate conflict detected.'}
             </p>
             <ul>
-              {m.job.provenance.map((p) => (
+              {job.provenance.map((p) => (
                 <li key={p.sourceKey}>
                   {p.sourceKey} · {p.url}
                   {' · collected '}
@@ -417,7 +442,7 @@ export function JobCard({
           </details>
 
           {reviews
-            .filter((r) => r.jobId === m.job.id)
+            .filter((r) => r.jobId === job.id)
             .map((r) => (
               <details key={`${r.model}-${r.createdAt}`}>
                 <summary>Advisory AI review / {r.model}</summary>

@@ -1346,10 +1346,24 @@ export class CareerStore {
       );
     const from = `career_job j JOIN job_search_metadata m ON m.job_id=j.id LEFT JOIN job_marker t ON t.job_id=j.id ${words.length ? 'JOIN job_fts ON job_fts.rowid=j.rowid' : ''}`;
     const selection = `FROM ${from} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`;
-    return {
-      sql: `SELECT j.json,${words.length ? 'bm25(job_fts,4,2,1)' : '0'} AS rank ${selection} ORDER BY ${words.length ? 'rank,' : ''}j.id`,
-      params,
-    };
+    const projection = `SELECT j.json,${words.length ? 'bm25(job_fts,4,2,1)' : '0'} AS rank ${selection}`;
+    const order = words.length ? 'rank,j.id' : 'j.id';
+    return { selection, projection, order, params };
+  }
+  browseJobPage(search: JobSearch) {
+    const q = this.filteredQuery(search);
+    const sort = {
+      qualification: '',
+      newest: 'm.posted DESC,',
+      salary: 'm.salary DESC,',
+      company: "json_extract(j.json,'$.company') COLLATE NOCASE,",
+    }[search.sort ?? 'qualification'];
+    const jobs = this.db
+      .prepare(`${q.projection} ORDER BY ${sort}${q.order} LIMIT ? OFFSET ?`)
+      .all(...q.params, search.pageSize ?? 50, search.offset ?? 0)
+      .map((row) => this.readJob(String(row.json)));
+    const total = Number(this.db.prepare(`SELECT COUNT(*) n ${q.selection}`).get(...q.params)!.n);
+    return { jobs, total, matches: [], pending: 0 };
   }
   searchFiltered(input: JobSearch): { job: Job; bm25Raw: number }[] {
     return [...this.iterateFiltered(input)];
@@ -1357,7 +1371,7 @@ export class CareerStore {
   /** SQLite streams rows; neither retrieval nor cache preparation needs a whole-search job array. */
   *iterateFiltered(input: JobSearch): Generator<{ job: Job; bm25Raw: number }> {
     const q = this.filteredQuery(input);
-    for (const row of this.db.prepare(q.sql).iterate(...q.params))
+    for (const row of this.db.prepare(`${q.projection} ORDER BY ${q.order}`).iterate(...q.params))
       yield { job: this.readJob(String(row.json)), bm25Raw: Number(row.rank) };
   }
   /** Serialize the candidate/config once per search instead of once for every indexed job. */
@@ -1621,7 +1635,7 @@ export class CareerStore {
     const q = this.filteredQuery(input);
     const size = input.pageSize ?? 50;
     const candidates = this.db
-      .prepare(`${q.sql} LIMIT ? OFFSET ?`)
+      .prepare(`${q.projection} ORDER BY ${q.order} LIMIT ? OFFSET ?`)
       .all(...q.params, size, input.offset ?? 0);
     const binding = this.rankingBinding(profile, config, asOf);
     const jobs: Job[] = [];

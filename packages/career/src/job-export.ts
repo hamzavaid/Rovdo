@@ -11,7 +11,7 @@ export function eligibilityOutcome(
       : 'PASS';
 }
 export function exportJobs(
-  matches: JobMatch[],
+  matches: (JobMatch | Pick<JobMatch, 'job'>)[],
   format: 'csv' | 'json',
 ): { data: string; skipped: number } {
   const allowed = matches.filter(
@@ -30,16 +30,16 @@ export function exportJobs(
     availability:
       m.job.discovery?.availability ?? (m.job.activeStatus === 'open' ? 'verified' : 'unverified'),
     applicationUrl: m.job.discovery?.attributionUrl ?? m.job.canonicalUrl,
-    qualificationScore: m.score,
-    confidence: m.confidence,
-    eligibility: eligibilityOutcome(m),
-    reviewRequired: m.review,
-    requiredCoverage: m.ranking?.requiredCoverage ?? null,
-    ranking: m.ranking?.configId ?? m.scorerVersion,
-    assessment: m.ranking?.assessment?.status ?? 'legacy',
-    matchedSkills: JSON.stringify(m.matchedSkills),
-    gaps: JSON.stringify(m.gaps),
-    requirements: JSON.stringify(m.ranking?.requirements ?? []),
+    qualificationScore: 'score' in m ? m.score : null,
+    confidence: 'score' in m ? m.confidence : null,
+    eligibility: 'score' in m ? eligibilityOutcome(m) : null,
+    reviewRequired: 'score' in m ? m.review : null,
+    requiredCoverage: 'score' in m ? (m.ranking?.requiredCoverage ?? null) : null,
+    ranking: 'score' in m ? (m.ranking?.configId ?? m.scorerVersion) : null,
+    assessment: 'score' in m ? (m.ranking?.assessment?.status ?? 'legacy') : null,
+    matchedSkills: JSON.stringify('score' in m ? m.matchedSkills : []),
+    gaps: JSON.stringify('score' in m ? m.gaps : []),
+    requirements: JSON.stringify('score' in m ? (m.ranking?.requirements ?? []) : []),
   }));
   if (format === 'json')
     return { data: JSON.stringify(rows, null, 2), skipped: matches.length - allowed.length };

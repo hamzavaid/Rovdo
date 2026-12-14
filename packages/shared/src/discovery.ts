@@ -202,13 +202,15 @@ export const CompanyQuerySchema = z.strictObject({
   provider: z
     .enum(['all', 'greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workable'])
     .default('all'),
-  status: z.enum(['all', 'enabled', 'disabled', 'due', 'pending']).default('all'),
+  status: z
+    .enum(['all', 'enabled', 'disabled', 'due', 'pending', 'verified', 'newly-verified'])
+    .default('all'),
   offset: z.number().int().nonnegative().default(0),
   limit: z.union([z.literal(10), z.literal(25), z.literal(50)]).default(10),
 });
 export const CompanyPageSchema = z.strictObject({
   rows: z.array(CompanyBoardSchema),
-  newlyVerified: z.array(CompanyBoardSummarySchema).max(3),
+  newlyVerified: z.array(CompanyBoardSummarySchema).max(10),
   total: z.number().int(),
   verified: z.number().int(),
   enabled: z.number().int(),

@@ -260,7 +260,7 @@ export const JobSchema = z.strictObject({
   salary: CompensationSchema.nullable(),
   contentSha256: z.string().regex(/^[a-f0-9]{64}$/),
   rawSha256: z.string().regex(/^[a-f0-9]{64}$/),
-  parserVersion: z.enum(['ats-v1', 'workable-v2']),
+  parserVersion: z.enum(['ats-v1', 'ashby-v2', 'workable-v2']),
   duplicateGroup: z.string().nullable(),
   provenance: z.array(
     z.strictObject({
@@ -327,6 +327,7 @@ export const JobSearchSchema = z.strictObject({
   workMode: z.enum(['all', 'remote', 'hybrid', 'onsite']),
   savedOnly: z.boolean(),
   includeExcluded: z.boolean(),
+  ignoreProfile: z.boolean().optional(),
   offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   roleFamily: z.string().max(100).optional(),
   season: z.enum(['all', 'spring', 'summer', 'fall', 'winter']).optional(),

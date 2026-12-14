@@ -86,7 +86,7 @@ export function createCareerService(
       ? store.global.events(jobRun.id).some((e) => e.stage === 'rank' && e.status === 'complete')
       : false;
     const missesBefore = store.cacheStats.misses;
-    if (!summary && jobRun && !hadRanking && store.jobCount() > 0) {
+    if (!summary && !search.ignoreProfile && jobRun && !hadRanking && store.jobCount() > 0) {
       store.global.event(jobRun.id, 'eligibility', 'running');
       store.global.event(jobRun.id, 'rank', 'running');
     }
@@ -105,7 +105,7 @@ export function createCareerService(
           metadata = undefined;
         });
     const initial =
-      preview && compute && !summary
+      preview && compute && !summary && !search.ignoreProfile
         ? store.previewRankedJobs(
             { ...search, query: expandSearch(search.query) },
             candidate,
@@ -113,7 +113,12 @@ export function createCareerService(
             asOf,
           )
         : undefined;
+    const browse =
+      !summary && search.ignoreProfile
+        ? store.browseJobPage({ ...search, query: expandSearch(search.query) })
+        : undefined;
     const page =
+      browse ??
       initial ??
       (summary
         ? { matches: [], total: 0, pending: 0 }
@@ -178,6 +183,7 @@ export function createCareerService(
     const visible = page.matches;
     if (
       !summary &&
+      !search.ignoreProfile &&
       jobRun &&
       (store.cacheStats.misses > missesBefore || (!hadRanking && store.jobCount() > 0))
     ) {
@@ -214,11 +220,13 @@ export function createCareerService(
       profile,
       sources,
       matches: visible,
-      ...(initial
-        ? { unrankedJobs: initial.jobs, rankingPreparing: true }
-        : !summary && compute && page.pending && !visible.length
-          ? { unrankedJobs: store.pendingRankedJobs(search) }
-          : {}),
+      unrankedJobs:
+        browse?.jobs ??
+        initial?.jobs ??
+        (!summary && compute && page.pending && !visible.length
+          ? store.pendingRankedJobs(search)
+          : undefined),
+      ...(initial ? { rankingPreparing: true } : {}),
       ...(!summary && compute && page.pending && retryRanking ? { rankingRetry: true } : {}),
       matchedCount: page.total,
       rankingPending: page.pending,
@@ -227,7 +235,9 @@ export function createCareerService(
             discovery: {
               ...discovery,
               filtered:
-                !summary && discovery.run ? store.discoveryFiltered(discovery.run.id, search) : 0,
+                !summary && !search.ignoreProfile && discovery.run
+                  ? store.discoveryFiltered(discovery.run.id, search)
+                  : 0,
             },
           }
         : {}),
@@ -242,6 +252,7 @@ export function createCareerService(
         .reviews()
         .filter(
           (r) =>
+            !search.ignoreProfile &&
             r.profileVersion === profile?.version &&
             r.rankingHash === fingerprint(config) &&
             r.asOf === asOf &&
@@ -270,7 +281,7 @@ export function createCareerService(
     compact = false,
     preview = false,
   ) {
-    if (summary) return readView(input, true);
+    if (summary) return readView(input, true, undefined, compact);
     const request = new AbortController();
     if (compute) {
       latestView?.abort();
@@ -398,7 +409,12 @@ export function createCareerService(
         }
         if (cmd.op === 'exportJobs') {
           const current = await view(cmd.search);
-          const output = exportJobs(current.matches, cmd.format);
+          const output = exportJobs(
+            cmd.search.ignoreProfile
+              ? (current.unrankedJobs ?? []).map((job) => ({ job }))
+              : current.matches,
+            cmd.format,
+          );
           const saved = await writeExport(cmd.format, output.data);
           return CareerResultSchema.parse({
             ok: true,
@@ -476,7 +492,7 @@ export function createCareerService(
         const current = await view(
           cmd.op === 'view' ? cmd.search : defaultSearch,
           cmd.op !== 'view' || cmd.summary === true,
-          cmd.op === 'view' && cmd.compact === true,
+          cmd.op === 'companyPage' || (cmd.op === 'view' && cmd.compact === true),
           cmd.op === 'view' && cmd.preview === true,
         );
         if (cmd.op === 'companyPage') current.companyPage = store.global.companyPage(cmd.query);

@@ -56,8 +56,8 @@ const ashby = z.looseObject({
   jobUrl: text,
   descriptionPlain: text,
   isListed: z.boolean().optional(),
-  isRemote: z.boolean().optional(),
-  workplaceType: text.optional(),
+  isRemote: z.boolean().nullish(),
+  workplaceType: text.nullish(),
   employmentType: text.optional(),
   publishedAt: text.optional(),
   compensation: z
@@ -918,7 +918,8 @@ export class AtsAdapter implements JobSourceAdapter {
             ]),
           ),
           rawSha256: hash,
-          parserVersion: s.ats === 'workable' ? 'workable-v2' : 'ats-v1',
+          parserVersion:
+            s.ats === 'ashby' ? 'ashby-v2' : s.ats === 'workable' ? 'workable-v2' : 'ats-v1',
           duplicateGroup: null,
           details: {
             employmentType: /\bintern(?:ship)?\b/i.test(`${title} ${commitment}`)

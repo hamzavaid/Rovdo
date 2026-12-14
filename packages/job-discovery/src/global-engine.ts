@@ -15,6 +15,7 @@ import { readPublic } from '@rovdo/shared/network';
 import type { PublicResponse, ReadOptions } from '@rovdo/shared/network';
 import {
   AtsAdapter,
+  SourceError,
   BOARD_REGISTRY,
   DISCOVERY_SOURCES,
   BOARD_DISCOVERY_PROVIDERS,
@@ -39,6 +40,11 @@ import { discoveryRequests } from './discovery-requests';
 
 const ARCHIVE_TIMEOUT_MS = 15000;
 const ARCHIVE_BACKOFF_MS = 60000;
+const boardFeedSchema = z.object({
+  ats: z.enum(['greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workable']),
+  tenant: z.string().regex(/^[a-zA-Z0-9_-]{1,120}$/),
+  region: z.enum(['global', 'eu']),
+});
 
 class OriginDeferred extends Error {
   constructor(readonly retryAt: number) {
@@ -297,7 +303,7 @@ export class GlobalDiscoveryEngine {
       return;
     this.enqueue(
       run,
-      'company-inventory',
+      row.ats,
       'ats',
       {
         feed: { ats: row.ats, tenant: row.tenant, region: row.region },
@@ -527,7 +533,12 @@ export class GlobalDiscoveryEngine {
       }
     }
   }
-  private reader(run: DiscoveryRun, task: DiscoveryTask, signal: AbortSignal): DiscoveryRead {
+  private reader(
+    run: DiscoveryRun,
+    task: DiscoveryTask,
+    reportedSource: string,
+    signal: AbortSignal,
+  ): DiscoveryRead {
     return async (url, headers) => {
       this.assertActive(run, signal);
       if (!permittedPage(url)) throw new Error('POLICY_BLOCKED');
@@ -583,7 +594,7 @@ export class GlobalDiscoveryEngine {
             if (!this.store.global.reserveCompanyRequest(budgetSource, Date.now()))
               throw new Error('DAILY_BUDGET');
           }
-          this.store.global.note(run.id, task.sourceId, 'collecting', 0, 0, null, 1);
+          this.store.global.note(run.id, reportedSource, 'collecting', 0, 0, null, 1);
           let response: PublicResponse;
           const requestStarted = performance.now();
           const requestSignal = archive
@@ -598,7 +609,7 @@ export class GlobalDiscoveryEngine {
             requestSignal.throwIfAborted();
             this.store.global.request({
               runId: run.id,
-              sourceId: task.sourceId,
+              sourceId: reportedSource,
               at: Date.now(),
               target: url,
               status: response.status,
@@ -610,7 +621,7 @@ export class GlobalDiscoveryEngine {
           } catch (error) {
             this.store.global.request({
               runId: run.id,
-              sourceId: task.sourceId,
+              sourceId: reportedSource,
               at: Date.now(),
               target: url,
               status: null,
@@ -718,7 +729,10 @@ export class GlobalDiscoveryEngine {
             : 'validate';
     this.store.global.event(run.id, stage, 'running', this.store.global.stats(run.id).done);
     const signal = AbortSignal.any([parent, AbortSignal.timeout(60000)]);
-    const baseRead = this.reader(run, task, signal);
+    // Keep finder attribution on the task while reporting live ATS activity under its provider.
+    const feed = task.kind === 'ats' ? boardFeedSchema.safeParse(task.payload.feed) : undefined;
+    const reportedSource = feed?.success ? feed.data.ats : task.sourceId;
+    const baseRead = this.reader(run, task, reportedSource, signal);
     let observedAt = Date.now();
     let requestTimedOut = false;
     const read: DiscoveryRead = async (url, headers) => {
@@ -974,10 +988,11 @@ export class GlobalDiscoveryEngine {
               ? task.error
               : error.message,
         });
-        this.store.global.note(run.id, task.sourceId, 'retrying', 0, 0, error.message);
+        this.store.global.note(run.id, reportedSource, 'retrying', 0, 0, error.message);
         return;
       }
-      const status = error instanceof DiscoveryHttpError ? error.status : 0;
+      const httpError = error instanceof DiscoveryHttpError || error instanceof SourceError;
+      const status = httpError ? error.status : 0;
       const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
       const networkError =
         signal.aborted ||
@@ -1026,7 +1041,7 @@ export class GlobalDiscoveryEngine {
         ].includes(safe);
       const backoff = Math.max(
         archive ? ARCHIVE_BACKOFF_MS : 0,
-        error instanceof DiscoveryHttpError ? error.retryAfterMs : 0,
+        httpError ? error.retryAfterMs : 0,
         Math.min(3600000, 1000 * 2 ** Math.min(task.attempts + 1, 11)),
       );
       if (task.kind === 'ats') {
@@ -1050,7 +1065,7 @@ export class GlobalDiscoveryEngine {
         nextAt: Date.now() + backoff,
         error: safe,
       });
-      this.store.global.note(run.id, task.sourceId, blocked ? 'blocked' : 'retrying', 0, 0, safe);
+      this.store.global.note(run.id, reportedSource, blocked ? 'blocked' : 'retrying', 0, 0, safe);
       this.store.global.event(run.id, stage, 'partial', 0, safe);
       if (task.kind === 'resolve')
         this.store.global.updateListing(
@@ -1320,13 +1335,7 @@ export class GlobalDiscoveryEngine {
     read: DiscoveryRead,
     signal: AbortSignal,
   ) {
-    const feed = z
-      .object({
-        ats: z.enum(['greenhouse', 'lever', 'ashby', 'smartrecruiters', 'workable']),
-        tenant: z.string().regex(/^[a-zA-Z0-9_-]{1,120}$/),
-        region: z.enum(['global', 'eu']),
-      })
-      .parse(task.payload.feed);
+    const feed = boardFeedSchema.parse(task.payload.feed);
     const registry = BOARD_REGISTRY.find((s) => s.name.toLowerCase() === feed.ats);
     if (registry && !run.options.sourceIds.includes(registry.id)) {
       this.store.global.note(run.id, registry.id, 'not-selected');

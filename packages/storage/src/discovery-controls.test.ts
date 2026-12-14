@@ -21,6 +21,8 @@ it('shows newly verified boards for the latest company run even when the invento
       ['older', 2],
       ['newest', 3],
       ['repeat', 4],
+      ['third', 5],
+      ['fourth', 6],
     ] as const) {
       const feed = { ats: 'lever', tenant, region: 'global' };
       store.global.rememberCompany(feed, tenant, `https://jobs.lever.co/${tenant}`, 1);
@@ -30,9 +32,15 @@ it('shows newly verified boards for the latest company run even when the invento
     const page = store.global.companyPage({ query: 'no matching employer' });
     expect(page.rows).toEqual([]);
     expect(page.newlyVerified).toEqual([
+      { identity: 'lever:fourth:global', company: 'fourth', tenant: 'fourth' },
+      { identity: 'lever:third:global', company: 'third', tenant: 'third' },
       { identity: 'lever:newest:global', company: 'newest', tenant: 'newest' },
       { identity: 'lever:older:global', company: 'older', tenant: 'older' },
     ]);
+    expect(
+      store.global.companyPage({ status: 'newly-verified' }).rows.map((row) => row.tenant),
+    ).toEqual(['fourth', 'third', 'newest', 'older']);
+    expect(store.global.companyPage({ status: 'verified', query: 'repeat' }).total).toBe(1);
     store.global.saveRun({ ...run, status: 'completed' });
     store.global.saveRun({ ...run, id: randomUUID(), createdAt: 5, updatedAt: 5 });
     expect(store.global.companyPage().newlyVerified).toEqual([]);
