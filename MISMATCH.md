@@ -5,6 +5,12 @@ Last reviewed: 2026-12-13
 
 The scope and starter directory implementations have focused verification. The supplied directory replaces the reference-set union requirement for the current #3 task. This is not an exhaustive implementation or security audit. Historical delivery reports remain dated evidence.
 
+## Phase 4.2 claim corpus (2026-12-18)
+
+The 30 synthetic cases in `tests/fixtures/claim-grounding.ts` specify candidate claim values, evidence references, proposals and expected outcomes for both document kinds. The Vitest seam exercises existing snapshot authorization and the independent claim oracle with fixture provider responses. An empty but correctly hashed evidence excerpt currently survives Phase 4.1 snapshot preparation (case 12). The corpus requires rejection of that claim in the document workflow. Phase 4.3 must enforce this requirement, and Phase 4.5 must measure unsupported candidate claims in actual approvable and exportable output, with a required count of zero. [Corpus ticket #11](https://github.com/hamzavaid/Rovdo/issues/11) · [Planner ticket #12](https://github.com/hamzavaid/Rovdo/issues/12) · [Release workflow ticket #14](https://github.com/hamzavaid/Rovdo/issues/14)
+
+The focused corpus checks passed all 62 tests on Windows with Node 24.11.1. The local full `npm run check` on Node 25.2.1 and npm 11.6.2 exited 0 with 754 unit/integration passes, eight skips, 26 desktop acceptance passes and one opt-in skip. Formatting, lint, types and build passed. The dependency audit exited 0 with zero vulnerabilities.
+
 ## CI audit and Windows migrations (2026-12-17)
 
 [Hosted run 50227143388](https://github.com/hamzavaid/Rovdo/actions/runs/50227143388) reached the dependency audit on Ubuntu and macOS, where both jobs failed on Vite 7.3.7 and semver 7.8.5 advisories. The Windows job reported 690 unit/integration passes, eight skips, and two failures: the settings v1 and company migration fixtures took 10.987 and 14.610 seconds respectively against the existing five-second deadline. Both fixtures passed locally before the change, so the precise hosted I/O latency has not been reproduced.
