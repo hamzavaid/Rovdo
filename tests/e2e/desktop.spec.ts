@@ -68,6 +68,7 @@ test('boots the built shell with isolated preload and blocked egress', async () 
         'intelligenceCommand',
         'discoveryStatus',
         'careerCommand',
+        'documentInputs',
         'browserCommand',
         'getAppInfo',
         'getSettings',

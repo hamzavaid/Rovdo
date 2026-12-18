@@ -5,6 +5,12 @@ Last reviewed: 2026-12-13
 
 The scope and starter directory implementations have focused verification. The supplied directory replaces the reference-set union requirement for the current #3 task. This is not an exhaustive implementation or security audit. Historical delivery reports remain dated evidence.
 
+## Phase 4.1 verification (2026-12-17)
+
+On Windows with Node 24.11.1 and npm 11.6.2, `npm run check` passed formatting, lint, type checking, build, and 692 unit and integration tests with eight skips. It exited 1 after desktop acceptance recorded 25 passes, one opt-in skip, and one failure in the exact preload allowlist. The allowlist now includes the approved `documentInputs` method. A focused `npm run test:e2e -- tests/e2e/desktop.spec.ts tests/e2e/document-inputs.spec.ts` rerun passed both the isolation and snapshot restart scenarios. The desktop results come from the full run and the focused rerun.
+
+During verification of [Phase 4.1](https://github.com/hamzavaid/Rovdo/issues/10), `npm audit --audit-level=high` exited 1 with a critical advisory for the existing Vite 7.3.7 pin and a moderate advisory for semver. This supersedes earlier passing audit results for the current dependency set. Phase 4.1 made no dependency changes. [Vite advisory](https://github.com/advisories/GHSA-p4f5-76q4-ffq7) · [semver advisory](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
+
 ## Companies and discovery release verification for #8 (2026-12-13)
 
 Companies now has three sections. The Verified Source Directory shows the company discovery run, names up to three previously unverified boards recorded in that run, and lists in-flight employer checks when the board directory is expanded. Starter employers lists bundled leads and coverage gaps. Saved sources keeps polling controls and saved policy records together. Each employer expands to show its details or available actions. The existing career and discovery IPC methods read board checks from task leases and verification outcomes from the local database.

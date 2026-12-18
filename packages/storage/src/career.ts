@@ -15,6 +15,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   AiReviewSchema,
   CandidateProfileSchema,
+  DocumentInputSnapshotSchema,
   JobMatchSchema,
   JobSchema,
   SourceConfigSchema,
@@ -25,6 +26,7 @@ import {
 import type {
   AiReview,
   CandidateProfile,
+  DocumentInputSnapshot,
   Job,
   JobMatch,
   ProfileFact,
@@ -112,7 +114,7 @@ export class CareerStore {
     const version = Number(
       this.db.prepare('SELECT COALESCE(MAX(version),0) AS n FROM career_schema').get()!.n,
     );
-    if (version > 9) throw new Error('DATABASE_TOO_NEW');
+    if (version > 10) throw new Error('DATABASE_TOO_NEW');
     if (!version)
       this.transaction(() => {
         this.db.exec(`
@@ -183,6 +185,14 @@ export class CareerStore {
     if (version < 7) this.transaction(() => this.db.exec('INSERT INTO career_schema VALUES(7)'));
     if (version < 8) this.transaction(() => this.db.exec('INSERT INTO career_schema VALUES(8)'));
     if (version < 9) this.transaction(() => this.db.exec('INSERT INTO career_schema VALUES(9)'));
+    if (version < 10)
+      this.transaction(() => {
+        // Historical snapshots survive source deletion and job identity merges.
+        this.db.exec(`
+          CREATE TABLE document_input_snapshot (id TEXT PRIMARY KEY, json TEXT NOT NULL);
+          INSERT INTO career_schema VALUES(10);
+        `);
+      });
     this.db.exec(`CREATE INDEX IF NOT EXISTS saved_discovery_sources ON job_source(id)
       WHERE json_extract(config,'$.enabled')=1
       AND coalesce(json_extract(config,'$.collection'),'saved')='saved'
@@ -215,6 +225,20 @@ export class CareerStore {
       .prepare('SELECT json FROM candidate_profile ORDER BY version DESC LIMIT 1')
       .get();
     return row ? CandidateProfileSchema.parse(JSON.parse(String(row.json))) : null;
+  }
+  documentInputSnapshot(id: string): DocumentInputSnapshot | null {
+    const row = this.db.prepare('SELECT json FROM document_input_snapshot WHERE id=?').get(id);
+    return row ? DocumentInputSnapshotSchema.parse(JSON.parse(String(row.json))) : null;
+  }
+  saveDocumentInputSnapshot(input: DocumentInputSnapshot, assertCurrent: () => void): void {
+    const snapshot = DocumentInputSnapshotSchema.parse(input);
+    this.transaction(() => {
+      // Check the career inputs under the same write lock as the approval commit.
+      assertCurrent();
+      this.db
+        .prepare('INSERT INTO document_input_snapshot VALUES(?,?)')
+        .run(snapshot.id, JSON.stringify(snapshot));
+    });
   }
   // Return the latest live revision of each custom ranking alongside unchanged built-in presets.
   rankings(): RankingProfile[] {

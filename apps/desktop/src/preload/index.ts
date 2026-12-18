@@ -32,6 +32,11 @@ import type { DesktopApi } from '@rovdo/shared';
 import { BROWSER_CHANNEL, BrowserCommandSchema, BrowserResultSchema } from '@rovdo/shared';
 import { CAREER_CHANNEL, CareerCommandSchema, CareerResultSchema } from '@rovdo/shared';
 import {
+  DOCUMENT_INPUT_CHANNEL,
+  DocumentInputCommandSchema,
+  DocumentInputResultSchema,
+} from '@rovdo/shared';
+import {
   INTELLIGENCE_CHANNEL,
   IntelligenceCommandSchema,
   IntelligenceResultSchema,
@@ -85,6 +90,12 @@ const api: DesktopApi = Object.freeze<DesktopApi>({
   discoveryStatus: () => invoke(DISCOVERY_STATUS_CHANNEL, {}, DiscoveryStatusSchema),
   careerCommand: (input) =>
     invoke(CAREER_CHANNEL, validated(CareerCommandSchema, input), CareerResultSchema),
+  documentInputs: (input) =>
+    invoke(
+      DOCUMENT_INPUT_CHANNEL,
+      validated(DocumentInputCommandSchema, input),
+      DocumentInputResultSchema,
+    ),
   browserCommand: (input) =>
     invoke(BROWSER_CHANNEL, validated(BrowserCommandSchema, input), BrowserResultSchema),
   async getAppInfo() {

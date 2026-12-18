@@ -38,6 +38,8 @@ import {
 import type { AtsCompute } from '@rovdo/job-sources';
 import { DiscoveryEngine, EMPLOYERS } from '@rovdo/job-discovery';
 import { createCareerService } from './career-service';
+import { createDocumentInputService } from './document-input-service';
+import { DOCUMENT_INPUT_CHANNEL } from '@rovdo/shared';
 import { CareerComputeClient } from './career-compute-client';
 import { reviewShortlist } from './career-reviewer';
 import { createBrowserService } from './browser-service';
@@ -68,6 +70,7 @@ let browserService: ReturnType<typeof createBrowserService> | null = null;
 let careerStore: CareerStore | null = null;
 let discovery: DiscoveryEngine | null = null;
 let careerService: ReturnType<typeof createCareerService> | null = null;
+let documentInputs: ReturnType<typeof createDocumentInputService> | null = null;
 let intelligenceService: ReturnType<typeof createIntelligenceService> | null = null;
 let discoveryTimer: ReturnType<typeof setInterval> | null = null;
 let globalTimer: ReturnType<typeof setInterval> | null = null;
@@ -106,6 +109,12 @@ async function createWindow(): Promise<void> {
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.on('will-frame-navigate', (event) => event.preventDefault());
   window.webContents.on('will-attach-webview', (event) => event.preventDefault());
+  window.webContents.on('did-start-navigation', (event) => {
+    if (mainWindow === window && event.isMainFrame) documentInputs?.invalidateReviews();
+  });
+  window.webContents.on('render-process-gone', () => {
+    if (mainWindow === window) documentInputs?.invalidateReviews();
+  });
   window.on('closed', () => {
     // before-quit already drained services and may have closed their stores.
     // A second reset here would read a closed database during graceful shutdown.
@@ -113,7 +122,10 @@ async function createWindow(): Promise<void> {
       service?.reset();
       void browserService?.runtime.shutdown();
     }
-    if (mainWindow === window) mainWindow = null;
+    if (mainWindow === window) {
+      documentInputs?.invalidateReviews();
+      mainWindow = null;
+    }
   });
   await window.loadURL(APP_URL);
   window.show();
@@ -146,6 +158,14 @@ async function initialize(): Promise<void> {
   runStore = new RuntimeStore(join(app.getPath('userData'), 'rovdo.sqlite'));
   browserService = createBrowserService(runStore, store, vault);
   careerStore = new CareerStore(join(app.getPath('userData'), 'rovdo.sqlite'));
+  documentInputs = createDocumentInputService(careerStore);
+  ipcMain.handle(DOCUMENT_INPUT_CHANNEL, (event, payload: unknown) =>
+    documentInputs!.command(payload, {
+      url: event.senderFrame?.url ?? '',
+      isMainFrame: event.senderFrame === event.sender.mainFrame,
+      ownsWindow: !shutdownStarted && !!mainWindow && event.sender === mainWindow.webContents,
+    }),
+  );
   const appearance = careerStore.setting('appearance');
   nativeTheme.themeSource = appearance === 'dark' || appearance === 'light' ? appearance : 'system';
   intelligenceService = createIntelligenceService(
@@ -406,6 +426,7 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   if (shutdownStarted) return;
   shutdownStarted = true;
+  documentInputs?.invalidateReviews();
   if (discoveryTimer) clearInterval(discoveryTimer);
   if (globalTimer) clearInterval(globalTimer);
   reviewController.abort();

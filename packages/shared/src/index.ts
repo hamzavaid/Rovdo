@@ -7,6 +7,7 @@ import type { ByokApi } from './byok';
 import type { BrowserApi } from './browser';
 import type { CareerApi } from './career';
 import type { IntelligenceApi } from './imports';
+import type { DocumentInputApi } from './document-inputs';
 export * from './byok';
 export * from './cli';
 export * from './chat';
@@ -17,6 +18,7 @@ export * from './imports';
 export * from './evidence';
 export * from './import-errors';
 export * from './application-context';
+export * from './document-inputs';
 
 export const ErrorCodeSchema = z.enum(['VALIDATION_ERROR', 'IPC_FORBIDDEN', 'INTERNAL_ERROR']);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
@@ -84,7 +86,12 @@ export const AppInfoSchema = z.strictObject({
 export type AppInfo = z.infer<typeof AppInfoSchema>;
 
 export const APP_INFO_CHANNEL = 'app:get-info';
-export interface DesktopApi extends ByokApi, BrowserApi, CareerApi, IntelligenceApi {
+export interface DesktopApi
+  extends ByokApi,
+    BrowserApi,
+    CareerApi,
+    IntelligenceApi,
+    DocumentInputApi {
   getAppInfo(): Promise<AppInfo>;
 }
 
