@@ -43,11 +43,20 @@ export class SettingsStore {
         .version,
     );
     if (latest > migrations.length) throw new Error('INTERNAL_ERROR');
-    for (const migration of migrations.filter((item) => item.version > latest)) {
+    if (latest < migrations.length) {
       this.db.exec('BEGIN IMMEDIATE');
       try {
-        this.db.exec(migration.sql);
-        this.db.prepare('INSERT INTO schema_version VALUES (?)').run(migration.version);
+        // Commit the pending additive migrations together to avoid a disk flush per version.
+        // Re-read under the write lock in case another connection has already migrated.
+        const current = Number(
+          this.db.prepare('SELECT COALESCE(MAX(version),0) AS version FROM schema_version').get()!
+            .version,
+        );
+        if (current > migrations.length) throw new Error('INTERNAL_ERROR');
+        for (const migration of migrations.filter((item) => item.version > current)) {
+          this.db.exec(migration.sql);
+          this.db.prepare('INSERT INTO schema_version VALUES (?)').run(migration.version);
+        }
         this.db.exec('COMMIT');
       } catch {
         this.db.exec('ROLLBACK');

@@ -110,13 +110,14 @@ export class CareerStore {
     this.db.exec(
       'PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS career_schema (version INTEGER PRIMARY KEY);',
     );
-    // Apply additive versions atomically and refuse a newer schema rather than trying to downgrade user data.
-    const version = Number(
-      this.db.prepare('SELECT COALESCE(MAX(version),0) AS n FROM career_schema').get()!.n,
-    );
-    if (version > 10) throw new Error('DATABASE_TOO_NEW');
-    if (!version)
-      this.transaction(() => {
+    // Apply pending additive versions in batches to avoid a durable disk flush for each version.
+    // Refuse newer schemas to protect user data.
+    this.transaction(() => {
+      const version = Number(
+        this.db.prepare('SELECT COALESCE(MAX(version),0) AS n FROM career_schema').get()!.n,
+      );
+      if (version > 10) throw new Error('DATABASE_TOO_NEW');
+      if (!version) {
         this.db.exec(`
         CREATE TABLE candidate_profile (version INTEGER PRIMARY KEY, json TEXT NOT NULL);
         CREATE TABLE job_source (id TEXT PRIMARY KEY, config TEXT NOT NULL, state TEXT NOT NULL);
@@ -131,9 +132,8 @@ export class CareerStore {
         CREATE TABLE job_search_run (id TEXT PRIMARY KEY, source_id TEXT NOT NULL, metrics TEXT NOT NULL);
         CREATE TABLE job_ai_review (cache_key TEXT PRIMARY KEY, json TEXT NOT NULL);
         INSERT INTO career_schema VALUES(1);`);
-      });
-    if (version < 2)
-      this.transaction(() => {
+      }
+      if (version < 2) {
         this.db.exec(`
         CREATE TABLE ranking_profile (id TEXT NOT NULL, revision INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY(id,revision));
         CREATE TABLE ranking_profile_deleted (id TEXT PRIMARY KEY);
@@ -141,15 +141,13 @@ export class CareerStore {
         CREATE TABLE ranking_snapshot (cache_key TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES career_job(id), json TEXT NOT NULL);
         CREATE TABLE job_requirements_v2 (job_id TEXT NOT NULL REFERENCES career_job(id), content_hash TEXT NOT NULL, parser_version TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY(job_id,content_hash,parser_version));
         INSERT INTO career_schema VALUES(2);`);
-      });
-    if (version < 3)
-      this.transaction(() => {
+      }
+      if (version < 3) {
         this.db.exec(
           'CREATE TABLE profile_import (id TEXT PRIMARY KEY, json TEXT NOT NULL); INSERT INTO career_schema VALUES(3);',
         );
-      });
-    if (version < 4)
-      this.transaction(() => {
+      }
+      if (version < 4) {
         this.db.exec(`CREATE TABLE employer_directory(id TEXT PRIMARY KEY,json TEXT NOT NULL);
         CREATE TABLE employer_alias(alias TEXT PRIMARY KEY,company_id TEXT NOT NULL);
         CREATE TABLE source_record(source_id TEXT NOT NULL,source_key TEXT NOT NULL,job_id TEXT NOT NULL REFERENCES career_job(id),json TEXT NOT NULL,PRIMARY KEY(source_id,source_key));
@@ -162,45 +160,48 @@ export class CareerStore {
         CREATE INDEX job_filter ON job_search_metadata(role,level,mode,posted);
         INSERT INTO career_schema VALUES(4);`);
         for (const job of this.jobs()) this.indexMetadata(job);
-      });
-    if (version < 5)
-      this.transaction(() => {
+      }
+      if (version < 5) {
         this.db.exec(
           'CREATE TABLE source_origin_block(origin TEXT PRIMARY KEY,until_at INTEGER NOT NULL); INSERT INTO career_schema VALUES(5);',
         );
-      });
-    if (version < 6)
-      this.transaction(() => {
+      }
+      if (version < 6)
         this.db
           .exec(`CREATE TABLE job_identity_alias(alias TEXT PRIMARY KEY,job_id TEXT NOT NULL REFERENCES career_job(id));
       CREATE TABLE job_identity_history(id TEXT PRIMARY KEY,job_id TEXT NOT NULL REFERENCES career_job(id),json TEXT NOT NULL);
       DELETE FROM rank_cache; INSERT INTO career_schema VALUES(6);`);
-      });
+    });
     this.global = new DiscoveryStore(this.db);
-    this.db.exec(`
+    this.transaction(() => {
+      const version = Number(
+        this.db.prepare('SELECT COALESCE(MAX(version),0) AS n FROM career_schema').get()!.n,
+      );
+      if (version > 10) throw new Error('DATABASE_TOO_NEW');
+      this.db.exec(`
       CREATE TABLE IF NOT EXISTS starter_directory_release(release TEXT PRIMARY KEY, hash TEXT NOT NULL, after_id TEXT NOT NULL, complete INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS starter_employer(id TEXT PRIMARY KEY, release TEXT NOT NULL, json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS starter_employer_history(release TEXT NOT NULL,id TEXT NOT NULL,json TEXT NOT NULL,PRIMARY KEY(release,id));
     `);
-    if (version < 7) this.transaction(() => this.db.exec('INSERT INTO career_schema VALUES(7)'));
-    if (version < 8) this.transaction(() => this.db.exec('INSERT INTO career_schema VALUES(8)'));
-    if (version < 9) this.transaction(() => this.db.exec('INSERT INTO career_schema VALUES(9)'));
-    if (version < 10)
-      this.transaction(() => {
+      if (version < 7) this.db.exec('INSERT INTO career_schema VALUES(7)');
+      if (version < 8) this.db.exec('INSERT INTO career_schema VALUES(8)');
+      if (version < 9) this.db.exec('INSERT INTO career_schema VALUES(9)');
+      if (version < 10) {
         // Historical snapshots survive source deletion and job identity merges.
         this.db.exec(`
           CREATE TABLE document_input_snapshot (id TEXT PRIMARY KEY, json TEXT NOT NULL);
           INSERT INTO career_schema VALUES(10);
         `);
-      });
-    this.db.exec(`CREATE INDEX IF NOT EXISTS saved_discovery_sources ON job_source(id)
+      }
+      this.db.exec(`CREATE INDEX IF NOT EXISTS saved_discovery_sources ON job_source(id)
       WHERE json_extract(config,'$.enabled')=1
       AND coalesce(json_extract(config,'$.collection'),'saved')='saved'
       AND json_extract(state,'$.lastSuccessAt') IS NOT NULL`);
-    this.db.exec(`CREATE INDEX IF NOT EXISTS job_source_collection ON job_source(
+      this.db.exec(`CREATE INDEX IF NOT EXISTS job_source_collection ON job_source(
       coalesce(json_extract(config,'$.collection'),'saved'),id);
       CREATE INDEX IF NOT EXISTS job_source_board ON job_source(
       json_extract(config,'$.ats'),json_extract(config,'$.tenant'),json_extract(config,'$.region'))`);
+    });
     // An interrupted page keeps its cursor and completed rows; no disappearance
     // decision is made until a complete authoritative snapshot succeeds.
     for (const source of this.sources())

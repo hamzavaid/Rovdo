@@ -59,6 +59,7 @@ it('migrates retired settings/searches while preserving jobs, application marker
     store.close();
     store = undefined;
     db = new DatabaseSync(file);
+    db.exec('BEGIN IMMEDIATE');
     const raw = JSON.parse(
       String(db.prepare('SELECT json FROM saved_search WHERE id=?').get(saved.id)!.json),
     );
@@ -73,6 +74,7 @@ it('migrates retired settings/searches while preserving jobs, application marker
       'jobspy-settings',
       JSON.stringify({ enabled: true }),
     );
+    db.exec('COMMIT');
     db.close();
     db = undefined;
     store = new CareerStore(file);

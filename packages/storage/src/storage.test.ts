@@ -22,11 +22,12 @@ describe('SQLite settings and usage', () => {
     try {
       const legacy = new DatabaseSync(file);
       legacy.exec(
-        'CREATE TABLE schema_version(version INTEGER PRIMARY KEY); INSERT INTO schema_version VALUES(1); CREATE TABLE provider_config(id TEXT PRIMARY KEY,config_json TEXT NOT NULL); CREATE TABLE cost_usage(id INTEGER PRIMARY KEY,request_id TEXT,profile_id TEXT,input_tokens INTEGER,output_tokens INTEGER,usage_source TEXT,estimated_usd REAL,pricing_version TEXT,status TEXT);',
+        'BEGIN IMMEDIATE; CREATE TABLE schema_version(version INTEGER PRIMARY KEY); INSERT INTO schema_version VALUES(1); CREATE TABLE provider_config(id TEXT PRIMARY KEY,config_json TEXT NOT NULL); CREATE TABLE cost_usage(id INTEGER PRIMARY KEY,request_id TEXT,profile_id TEXT,input_tokens INTEGER,output_tokens INTEGER,usage_source TEXT,estimated_usd REAL,pricing_version TEXT,status TEXT);',
       );
       legacy
         .prepare('INSERT INTO provider_config VALUES(?,?)')
         .run(profile.id, JSON.stringify(profile));
+      legacy.exec('COMMIT');
       legacy.close();
       const first = new SettingsStore(file);
       expect(first.list()).toEqual([profile]);

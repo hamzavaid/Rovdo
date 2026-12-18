@@ -21,7 +21,11 @@ import { DiscoveryTelemetry } from './discovery-telemetry';
 export class DiscoveryStore extends DiscoveryTelemetry {
   constructor(private readonly db: DatabaseSync) {
     super(db);
-    db.exec(`
+    // SQLite otherwise commits each independent CREATE statement, which is expensive
+    // on disk-backed databases, especially on Windows CI. Keep the schema atomic.
+    db.exec('SAVEPOINT discovery_schema');
+    try {
+      db.exec(`
  CREATE TABLE IF NOT EXISTS pipeline_event(sequence INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL,json TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS discovery_counter(run_id TEXT NOT NULL,key TEXT NOT NULL,value INTEGER NOT NULL,PRIMARY KEY(run_id,key));
  CREATE TABLE IF NOT EXISTS discovery_source_health(source_id TEXT PRIMARY KEY,observed_at INTEGER NOT NULL,next_refresh INTEGER NOT NULL);
@@ -104,10 +108,15 @@ export class DiscoveryStore extends DiscoveryTelemetry {
  END;
 
  `);
-    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_source'").get())
-      db.exec(
-        "CREATE INDEX IF NOT EXISTS global_source_tenant ON job_source(json_extract(config,'$.tenant')) WHERE json_extract(config,'$.collection')='global'",
-      );
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_source'").get())
+        db.exec(
+          "CREATE INDEX IF NOT EXISTS global_source_tenant ON job_source(json_extract(config,'$.tenant')) WHERE json_extract(config,'$.collection')='global'",
+        );
+      db.exec('RELEASE discovery_schema');
+    } catch (error) {
+      db.exec('ROLLBACK TO discovery_schema; RELEASE discovery_schema');
+      throw error;
+    }
     if (
       db
         .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='career_setting'")

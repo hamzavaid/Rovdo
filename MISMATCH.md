@@ -5,6 +5,14 @@ Last reviewed: 2026-12-13
 
 The scope and starter directory implementations have focused verification. The supplied directory replaces the reference-set union requirement for the current #3 task. This is not an exhaustive implementation or security audit. Historical delivery reports remain dated evidence.
 
+## CI audit and Windows migrations (2026-12-17)
+
+[Hosted run 50227143388](https://github.com/hamzavaid/Rovdo/actions/runs/50227143388) reached the dependency audit on Ubuntu and macOS, where both jobs failed on Vite 7.3.7 and semver 7.8.5 advisories. The Windows job reported 690 unit/integration passes, eight skips, and two failures: the settings v1 and company migration fixtures took 10.987 and 14.610 seconds respectively against the existing five-second deadline. Both fixtures passed locally before the change, so the precise hosted I/O latency has not been reproduced.
+
+The fix pins Vite 7.3.8 and locks semver 7.8.6. Settings, career and discovery schema writes are batched into atomic transactions, and legacy fixture setup uses single transactions. Existing database assertions, durability settings and deadlines are retained. The focused five-file test run passed all 19 tests. A clean Windows `npm ci` and `npm audit --audit-level=high` both exited 0 with zero reported vulnerabilities.
+
+The local `npm run check` passed formatting, lint, types, all 692 unit/integration tests (eight skips), and the build. It exited 1 after 24 desktop passes, one opt-in skip, and two timing failures. The profile refinement scenario passed a focused rerun. The collection responsiveness scenario exceeded the 1,000 ms cached-results budget on the full run (1,905 ms) and the 100 ms input p95 budget on rerun (767 ms). The cause of those local timing failures remains unverified; the responsiveness assertions and deadlines remain in force.
+
 ## Phase 4.1 verification (2026-12-17)
 
 On Windows with Node 24.11.1 and npm 11.6.2, `npm run check` passed formatting, lint, type checking, build, and 692 unit and integration tests with eight skips. It exited 1 after desktop acceptance recorded 25 passes, one opt-in skip, and one failure in the exact preload allowlist. The allowlist now includes the approved `documentInputs` method. A focused `npm run test:e2e -- tests/e2e/desktop.spec.ts tests/e2e/document-inputs.spec.ts` rerun passed both the isolation and snapshot restart scenarios. The desktop results come from the full run and the focused rerun.
