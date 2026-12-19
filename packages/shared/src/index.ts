@@ -8,6 +8,7 @@ import type { BrowserApi } from './browser';
 import type { CareerApi } from './career';
 import type { IntelligenceApi } from './imports';
 import type { DocumentInputApi } from './document-inputs';
+import type { DocumentDraftApi } from './document-plan';
 export * from './byok';
 export * from './cli';
 export * from './chat';
@@ -19,6 +20,7 @@ export * from './evidence';
 export * from './import-errors';
 export * from './application-context';
 export * from './document-inputs';
+export * from './document-plan';
 
 export const ErrorCodeSchema = z.enum(['VALIDATION_ERROR', 'IPC_FORBIDDEN', 'INTERNAL_ERROR']);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
@@ -91,7 +93,8 @@ export interface DesktopApi
     BrowserApi,
     CareerApi,
     IntelligenceApi,
-    DocumentInputApi {
+    DocumentInputApi,
+    DocumentDraftApi {
   getAppInfo(): Promise<AppInfo>;
 }
 

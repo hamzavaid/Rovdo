@@ -35,6 +35,13 @@ test('approves document inputs over the desktop bridge and retains the snapshot 
       verified: true,
       source: { kind: 'user', reference: 'Fixture', capturedAt: source.termsReviewedAt },
     },
+    {
+      id: 'project',
+      field: 'project',
+      value: 'Built a verified search service',
+      verified: true,
+      source: { kind: 'user', reference: 'Fixture', capturedAt: source.termsReviewedAt },
+    },
   ];
   store.saveProfile(profile);
   store.saveSource(source);
@@ -54,7 +61,9 @@ test('approves document inputs over the desktop bridge and retains the snapshot 
 
   // Construct the pre-Phase 4 schema in this isolated fixture while preserving seeded career data.
   const db = new DatabaseSync(dbPath);
-  db.exec('DROP TABLE document_input_snapshot; DELETE FROM career_schema WHERE version = 10');
+  db.exec(
+    'DROP TABLE document_revision; DROP TABLE document_input_snapshot; DELETE FROM career_schema WHERE version >= 10',
+  );
   db.close();
 
   const env = Object.fromEntries(
@@ -72,18 +81,24 @@ test('approves document inputs over the desktop bridge and retains the snapshot 
     jobId: jobs[0]!.id,
     rankingId: BUILTIN_RANKINGS[1]!.id,
     kind: 'cover-letter' as const,
-    factIds: ['skill'],
+    factIds: ['skill', 'project'],
     qualificationIds: [],
   };
   let confirmation;
   let confirmed;
+  let draft;
+  let edited;
+  let resume;
   try {
     const page = await desktop.firstWindow();
     await page.waitForLoadState('load');
     await expect(page.getByText('Desktop connected', { exact: true })).toBeVisible();
     const preview = await page.evaluate((input) => window.rovdo!.documentInputs(input), request);
     if (!preview.ok || preview.kind !== 'preview') throw Error(JSON.stringify(preview));
-    expect(preview.context.candidate.facts.map((fact) => fact.value)).toEqual(['TypeScript']);
+    expect(preview.context.candidate.facts.map((fact) => fact.value)).toEqual([
+      'TypeScript',
+      'Built a verified search service',
+    ]);
     expect(preview.context.template.id).toBe('bundled:cover-letter');
     confirmation = {
       op: 'confirm' as const,
@@ -92,6 +107,54 @@ test('approves document inputs over the desktop bridge and retains the snapshot 
     };
     confirmed = await page.evaluate((input) => window.rovdo!.documentInputs(input), confirmation);
     if (!confirmed.ok || confirmed.kind !== 'confirmed') throw Error(JSON.stringify(confirmed));
+    const created = await page.evaluate(
+      (snapshotId) => window.rovdo!.documentDrafts({ op: 'create', snapshotId }),
+      confirmed.snapshotId,
+    );
+    if (!created.ok || created.kind !== 'revision') throw Error(JSON.stringify(created));
+    draft = created.revision;
+    const trimmed = await page.evaluate(
+      (revision) =>
+        window.rovdo!.documentDrafts({
+          op: 'edit',
+          revisionId: revision.id,
+          selection: {
+            claims: revision.plan.sections
+              .flatMap((section) => section.claims)
+              .filter((claim) => claim.subject === 'fact:project'),
+          },
+        }),
+      draft,
+    );
+    if (!trimmed.ok || trimmed.kind !== 'revision') throw Error(JSON.stringify(trimmed));
+    edited = trimmed.revision;
+    expect(edited.parentId).toBe(draft.id);
+    expect(edited.plan.contentSha256).not.toBe(draft.plan.contentSha256);
+    const resumePreview = await page.evaluate(
+      (input) => window.rovdo!.documentInputs({ ...input, kind: 'resume' }),
+      request,
+    );
+    if (!resumePreview.ok || resumePreview.kind !== 'preview')
+      throw Error(JSON.stringify(resumePreview));
+    const resumeConfirmed = await page.evaluate(
+      (preview) =>
+        window.rovdo!.documentInputs({
+          op: 'confirm',
+          reviewId: preview.reviewId,
+          expectedContextSha256: preview.context.hashes.context,
+        }),
+      resumePreview,
+    );
+    if (!resumeConfirmed.ok || resumeConfirmed.kind !== 'confirmed')
+      throw Error(JSON.stringify(resumeConfirmed));
+    const resumeDraft = await page.evaluate(
+      (snapshotId) => window.rovdo!.documentDrafts({ op: 'create', snapshotId }),
+      resumeConfirmed.snapshotId,
+    );
+    if (!resumeDraft.ok || resumeDraft.kind !== 'revision')
+      throw Error(JSON.stringify(resumeDraft));
+    resume = resumeDraft.revision;
+    expect(resume.plan.kind).toBe('resume');
   } finally {
     await desktop.close();
   }
@@ -107,6 +170,13 @@ test('approves document inputs over the desktop bridge and retains the snapshot 
       ok: false,
       code: 'DOCUMENT_REVIEW_REQUIRED',
     });
+    for (const revision of [draft, edited, resume])
+      expect(
+        await page.evaluate(
+          (revisionId) => window.rovdo!.documentDrafts({ op: 'get', revisionId }),
+          revision.id,
+        ),
+      ).toEqual({ ok: true, kind: 'revision', revision, stale: false });
   } finally {
     await restarted.close();
   }
@@ -118,6 +188,9 @@ test('approves document inputs over the desktop bridge and retains the snapshot 
     expect(context.hashes.context).toBe(confirmed.contextSha256);
     expect(reopened.profile()).toEqual(profile);
     expect(reopened.job(request.jobId).id).toBe(request.jobId);
+    expect(reopened.documentRevision(draft.id)).toEqual(draft);
+    expect(reopened.documentRevision(edited.id)).toEqual(edited);
+    expect(reopened.documentRevision(resume.id)).toEqual(resume);
   } finally {
     reopened.close();
   }

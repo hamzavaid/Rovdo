@@ -5,6 +5,12 @@ Last reviewed: 2026-12-13
 
 The scope and starter directory implementations have focused verification. The supplied directory replaces the reference-set union requirement for the current #3 task. This is not an exhaustive implementation or security audit. Historical delivery reports remain dated evidence.
 
+## Phase 4.3 grounded revisions (2026-12-19)
+
+The versioned planner selects and orders approved field assertions, rejects altered wording, values and citations, and omits bindings with empty excerpts. Main checks snapshot freshness at revision publication. Immutable revision rows retain their parent and content digests. The no-key planner, manual edits and consent-bound provider suggestions use the same field selection validation. The document workflow has no review/export interface until Phase 4.5.
+
+On Windows with Node 24.11.1, the full check passed formatting, lint, types, 877 unit/integration tests (eight skips) and build. Electron recorded 25 passes, one opt-in skip and one exact preload-key ordering assertion failure. The assertion was corrected to the actual approved bridge order; the focused desktop isolation and document revision/restart scenarios both passed. The final planner/service fixture run passed 124 checks, including independently disabled assistance and read-only rollback. The dependency audit reported zero vulnerabilities. [Phase 4.3 ticket](https://github.com/hamzavaid/Rovdo/issues/12)
+
 ## Phase 4.2 claim corpus (2026-12-18)
 
 The 30 synthetic cases in `tests/fixtures/claim-grounding.ts` specify candidate claim values, evidence references, proposals and expected outcomes for both document kinds. The Vitest seam exercises existing snapshot authorization and the independent claim oracle with fixture provider responses. An empty but correctly hashed evidence excerpt currently survives Phase 4.1 snapshot preparation (case 12). The corpus requires rejection of that claim in the document workflow. Phase 4.3 must enforce this requirement, and Phase 4.5 must measure unsupported candidate claims in actual approvable and exportable output, with a required count of zero. [Corpus ticket #11](https://github.com/hamzavaid/Rovdo/issues/11) · [Planner ticket #12](https://github.com/hamzavaid/Rovdo/issues/12) · [Release workflow ticket #14](https://github.com/hamzavaid/Rovdo/issues/14)

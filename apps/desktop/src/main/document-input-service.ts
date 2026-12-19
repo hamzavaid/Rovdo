@@ -253,5 +253,24 @@ export function createDocumentInputService(
       );
       return context;
     },
+    /** Called under the revision/artifact write transaction after async validation. */
+    assertFreshContext(snapshotId: string, contextSha256: string): void {
+      const snapshot = store.documentInputSnapshot(snapshotId);
+      if (
+        !snapshot ||
+        snapshot.id !== snapshotId ||
+        snapshot.context.hashes.context !== contextSha256
+      )
+        throw new InputFailure('DOCUMENT_INPUTS_STALE');
+      requireCurrent(
+        {
+          jobId: snapshot.selectedJobId,
+          rankingId: snapshot.context.ranking.id,
+          kind: snapshot.kind,
+        },
+        snapshot.sourceSha256,
+        frameRevision,
+      );
+    },
   };
 }

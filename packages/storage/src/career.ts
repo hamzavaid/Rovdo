@@ -16,6 +16,7 @@ import {
   AiReviewSchema,
   CandidateProfileSchema,
   DocumentInputSnapshotSchema,
+  DocumentRevisionSchema,
   JobMatchSchema,
   JobSchema,
   SourceConfigSchema,
@@ -27,6 +28,7 @@ import type {
   AiReview,
   CandidateProfile,
   DocumentInputSnapshot,
+  DocumentRevision,
   Job,
   JobMatch,
   ProfileFact,
@@ -116,7 +118,7 @@ export class CareerStore {
       const version = Number(
         this.db.prepare('SELECT COALESCE(MAX(version),0) AS n FROM career_schema').get()!.n,
       );
-      if (version > 10) throw new Error('DATABASE_TOO_NEW');
+      if (version > 11) throw new Error('DATABASE_TOO_NEW');
       if (!version) {
         this.db.exec(`
         CREATE TABLE candidate_profile (version INTEGER PRIMARY KEY, json TEXT NOT NULL);
@@ -177,7 +179,7 @@ export class CareerStore {
       const version = Number(
         this.db.prepare('SELECT COALESCE(MAX(version),0) AS n FROM career_schema').get()!.n,
       );
-      if (version > 10) throw new Error('DATABASE_TOO_NEW');
+      if (version > 11) throw new Error('DATABASE_TOO_NEW');
       this.db.exec(`
       CREATE TABLE IF NOT EXISTS starter_directory_release(release TEXT PRIMARY KEY, hash TEXT NOT NULL, after_id TEXT NOT NULL, complete INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS starter_employer(id TEXT PRIMARY KEY, release TEXT NOT NULL, json TEXT NOT NULL);
@@ -191,6 +193,18 @@ export class CareerStore {
         this.db.exec(`
           CREATE TABLE document_input_snapshot (id TEXT PRIMARY KEY, json TEXT NOT NULL);
           INSERT INTO career_schema VALUES(10);
+        `);
+      }
+      if (version < 11) {
+        this.db.exec(`
+          CREATE TABLE document_revision (
+            id TEXT PRIMARY KEY,
+            snapshot_id TEXT NOT NULL REFERENCES document_input_snapshot(id),
+            parent_id TEXT REFERENCES document_revision(id),
+            json TEXT NOT NULL
+          );
+          CREATE INDEX document_revision_snapshot ON document_revision(snapshot_id);
+          INSERT INTO career_schema VALUES(11);
         `);
       }
       this.db.exec(`CREATE INDEX IF NOT EXISTS saved_discovery_sources ON job_source(id)
@@ -239,6 +253,48 @@ export class CareerStore {
       this.db
         .prepare('INSERT INTO document_input_snapshot VALUES(?,?)')
         .run(snapshot.id, JSON.stringify(snapshot));
+    });
+  }
+  documentRevision(id: string): DocumentRevision | null {
+    const row = this.db.prepare('SELECT json FROM document_revision WHERE id=?').get(id);
+    return row ? DocumentRevisionSchema.parse(JSON.parse(String(row.json))) : null;
+  }
+  documentRevisionHistory(snapshotId: string) {
+    return this.db
+      .prepare(
+        'SELECT json FROM document_revision WHERE snapshot_id=? ORDER BY rowid DESC LIMIT 500',
+      )
+      .all(snapshotId)
+      .map((row) => {
+        const { id, parentId, createdAt, revisionSha256 } = DocumentRevisionSchema.parse(
+          JSON.parse(String(row.json)),
+        );
+        return { id, parentId, createdAt, revisionSha256 };
+      });
+  }
+  saveDocumentRevision(input: DocumentRevision, assertCurrent: () => void): void {
+    const revision = DocumentRevisionSchema.parse(input);
+    this.transaction(() => {
+      assertCurrent();
+      const snapshot = this.documentInputSnapshot(revision.snapshotId);
+      if (
+        !snapshot ||
+        snapshot.kind !== revision.plan.kind ||
+        snapshot.context.hashes.context !== revision.plan.contextSha256
+      )
+        throw new Error('DOCUMENT_INPUTS_STALE');
+      if (revision.parentId) {
+        const parent = this.documentRevision(revision.parentId);
+        if (
+          !parent ||
+          parent.snapshotId !== snapshot.id ||
+          parent.revisionSha256 !== revision.parentSha256
+        )
+          throw new Error('DOCUMENT_REVISION_NOT_FOUND');
+      }
+      this.db
+        .prepare('INSERT INTO document_revision VALUES(?,?,?,?)')
+        .run(revision.id, revision.snapshotId, revision.parentId, JSON.stringify(revision));
     });
   }
   // Return the latest live revision of each custom ranking alongside unchanged built-in presets.
