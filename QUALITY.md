@@ -1,6 +1,6 @@
 # Matching and pipeline quality
 
-Rovdo v0.3.8 is in pre-Phase 4 stabilization. Discovery and matching are deterministic and require no AI provider. Document generation, application submission and universal live-site coverage are unavailable. Usage is documented in the [user guide](USER_GUIDE.md); [Contributing](CONTRIBUTING.md#development-commands-and-platform-setup) owns development setup.
+Rovdo v0.3.8 is a development preview with Phase 4 in progress. Discovery and matching are deterministic and require no AI provider. The user-facing document review/export workflow, application submission and universal live-site coverage remain unavailable. Usage is documented in the [user guide](USER_GUIDE.md); [Contributing](CONTRIBUTING.md#development-commands-and-platform-setup) owns development setup.
 
 ## Offline benchmark
 

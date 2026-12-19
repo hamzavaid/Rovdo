@@ -1,6 +1,6 @@
 # Contributing to Rovdo
 
-Rovdo v0.3.8 is in pre-Phase 4 stabilization; deterministic discovery, profile imports, ranking, optional model/CLI chat and scoped browser tasks are available. Keep changes focused on an agreed milestone and preserve the separation between Electron main, preload, renderer, and shared contracts.
+Rovdo v0.3.8 is a development preview with Phase 4 in progress. Deterministic discovery, profile imports, ranking, optional model/CLI chat and scoped browser tasks are available. Keep changes focused on an agreed milestone and preserve the separation between Electron main, preload, renderer, and shared contracts.
 
 ## Setup
 
@@ -45,6 +45,10 @@ Contributions are made under the project's Apache-2.0 license.
 `@rovdo/career` exports `buildApprovedApplicationContext`; shared contracts export `ApprovedApplicationContextSchema` and `validateApprovedApplicationContext`. Preparation accepts a stored profile, selected job, ranking configuration, template ID/version/content SHA-256, and explicit approval selections. Qualification IDs are section-prefixed (for example, `skills:typescript`); fact IDs remain their stored IDs. Unknown IDs are rejected. Unverified, unsupported, sensitive or conflicting selections are omitted with reasons. Names and contacts are included only when explicitly selected.
 
 Use the asynchronous validator at consumption boundaries. It checks evidence, claim and snapshot hashes. The Phase 4.1 `documentInputs` bridge previews stored selections and confirms the exact reviewed digest. Electron main checks current inputs again inside the write transaction and records the confirmed snapshot locally. Later document operations should use the main-process `requireFreshContext` method with a persisted snapshot ID. Preserve historical profiles and immutable preset weights, and version behavioral policies and cache keys when matching changes.
+
+The Phase 4.3 `documentDrafts` bridge creates deterministic plans from confirmed snapshot IDs, lists the allowed field assertions, creates edited immutable revisions, and retrieves historical revisions. Optional model assistance requires a separate exact payload and budget preview and one-use confirmation. The Phase 4.4 `documentRender` bridge renders a stored revision, returns its manifest, and retrieves a single bounded PNG preview by page number. Both bridges use main-owned IDs and strict shared command/result schemas. The user-facing document workflow and export are scheduled for Phase 4.5.
+
+The generated DOCX subset uses versioned Letter-size templates with embedded Noto Sans regular and bold fonts. The isolated converter reads its own DOCX bytes, prints them using the existing Playwright Chromium installation, and verifies/rasterizes the resulting PDF using pinned PDF.js browser modules. Build copies the fonts, their OFL license, and the PDF.js modules into the private main-process output directory. Template revisions bind page geometry, font hashes and rendering/preview versions. A newly versioned template requires fresh input approval; historical records remain readable. To roll back document actions while retaining history, set `ROVDO_DISABLE_DOCUMENT_DRAFTS=1` or `ROVDO_DISABLE_DOCUMENT_RENDER=1` at launch. `ROVDO_DISABLE_DOCUMENT_ASSISTANCE=1` independently disables model assistance. See [verification and platform scope](MISMATCH.md#phase-44-local-conversion-engine-selection-2026-12-19).
 
 ## Reading the code
 

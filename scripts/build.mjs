@@ -4,6 +4,8 @@
  */
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
+import { cp, mkdir, copyFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { build } from 'vite';
 
 const desktopRoot = fileURLToPath(new URL('../apps/desktop/', import.meta.url));
@@ -37,7 +39,7 @@ for (const entry of ['main', 'preload']) {
     },
   });
 }
-for (const worker of ['profile-worker', 'career-compute-worker'])
+for (const worker of ['profile-worker', 'career-compute-worker', 'document-render-worker'])
   await build({
     configFile: false,
     root: desktopRoot,
@@ -52,6 +54,16 @@ for (const worker of ['profile-worker', 'career-compute-worker'])
         formats: ['cjs'],
         fileName: () => `${worker}.cjs`,
       },
-      rollupOptions: { external: ['pdf2json', /^node:/] },
+      rollupOptions: { external: ['pdf2json', 'playwright', /^node:/] },
     },
   });
+
+// Only the local PDF.js browser modules and versioned OFL fonts are needed by
+// the converter. They are not renderer-served assets or network dependencies.
+const engineDir = resolve(desktopRoot, 'dist/main/document-engine');
+await mkdir(engineDir, { recursive: true });
+await cp(resolve(desktopRoot, 'assets/document-fonts'), engineDir, { recursive: true });
+const require = createRequire(import.meta.url);
+for (const file of ['pdf.mjs', 'pdf.worker.mjs'])
+  await copyFile(require.resolve(`pdfjs-dist/build/${file}`), resolve(engineDir, file));
+await copyFile(require.resolve('pdfjs-dist/LICENSE'), resolve(engineDir, 'PDFJS-LICENSE'));

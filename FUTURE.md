@@ -6,7 +6,7 @@
 
 ## Phase and release mapping
 
-Phase numbers describe implementation stages; version numbers describe releases. The pre-v1 headings below organize the plan and do not assert that matching historical tags exist. The current documented preview is **v0.3.8, pre-Phase 4 stabilization**. Checked items describe locally implemented capabilities reported by the project documentation; they do not certify hosted CI, production readiness or completion of every release gate.
+Phase numbers describe implementation stages; version numbers describe releases. The pre-v1 headings below organize the plan and do not assert that matching historical tags exist. The current documented preview is **v0.3.8, Phase 4 in progress**. Checked items describe locally implemented capabilities reported by the project documentation; they do not certify hosted CI, production readiness or completion of every release gate.
 
 The original release cuts are developer preview = phases 0–2, Career MVP = phases 0–5, and v1.0 = phases 0–7. Phases 8–10 remain post-v1 extensions. Later release sections describe extensions and hardening as well as new features, so overlap with an earlier foundation does not mean the capability must be implemented twice.
 
@@ -73,11 +73,11 @@ These additions preserve existing profile/job/history data, immutable ranking pr
 
 ## v0.4.0 — Application Documents (Phase 4)
 
-Status: planned; generation is not implemented in v0.3.8.
+Status: Phases 4.1–4.4 implemented in the development branch. The document workflow UI, explicit approval and local export remain Phase 4.5 work.
 
-- [ ] **Grounded edits:** Generate resume and cover-letter changes only from explicitly approved candidate evidence and the selected job.
-- [ ] **Versioned artifacts:** Bind profile, job, ranking, template and model versions; preserve reproducible document metadata and content hashes.
-- [ ] **DOCX/PDF workflow:** Template-based editing, bounded conversion, rendered preview and layout verification.
+- [x] **Grounded edits:** Deterministic and optional consented model-assisted field selection for resume and cover-letter revisions, from explicitly approved candidate evidence.
+- [x] **Versioned artifacts:** Immutable revisions bind profile, job, ranking, template and optional model metadata. Complete rendered artifact sets preserve content hashes.
+- [x] **DOCX/PDF rendering:** Bundled templates, bounded local conversion, PDF-derived previews and layout verification through the desktop capability bridge.
 - [ ] **Review and audit:** Show claim/evidence links and document diffs; flag unsupported claims and require explicit document approval.
 
 **Phase exit gate:** No unsupported claim in a controlled 30-case corpus, with tests for stale inputs, unverified facts, invented credentials/dates/numbers, missing evidence and malicious posting instructions. Document approval does not grant upload or submission permission.

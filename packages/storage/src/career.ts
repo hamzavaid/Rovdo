@@ -17,6 +17,7 @@ import {
   CandidateProfileSchema,
   DocumentInputSnapshotSchema,
   DocumentRevisionSchema,
+  DocumentArtifactManifestSchema,
   JobMatchSchema,
   JobSchema,
   SourceConfigSchema,
@@ -29,6 +30,7 @@ import type {
   CandidateProfile,
   DocumentInputSnapshot,
   DocumentRevision,
+  DocumentArtifactSet,
   Job,
   JobMatch,
   ProfileFact,
@@ -118,7 +120,7 @@ export class CareerStore {
       const version = Number(
         this.db.prepare('SELECT COALESCE(MAX(version),0) AS n FROM career_schema').get()!.n,
       );
-      if (version > 11) throw new Error('DATABASE_TOO_NEW');
+      if (version > 12) throw new Error('DATABASE_TOO_NEW');
       if (!version) {
         this.db.exec(`
         CREATE TABLE candidate_profile (version INTEGER PRIMARY KEY, json TEXT NOT NULL);
@@ -179,7 +181,7 @@ export class CareerStore {
       const version = Number(
         this.db.prepare('SELECT COALESCE(MAX(version),0) AS n FROM career_schema').get()!.n,
       );
-      if (version > 11) throw new Error('DATABASE_TOO_NEW');
+      if (version > 12) throw new Error('DATABASE_TOO_NEW');
       this.db.exec(`
       CREATE TABLE IF NOT EXISTS starter_directory_release(release TEXT PRIMARY KEY, hash TEXT NOT NULL, after_id TEXT NOT NULL, complete INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS starter_employer(id TEXT PRIMARY KEY, release TEXT NOT NULL, json TEXT NOT NULL);
@@ -205,6 +207,23 @@ export class CareerStore {
           );
           CREATE INDEX document_revision_snapshot ON document_revision(snapshot_id);
           INSERT INTO career_schema VALUES(11);
+        `);
+      }
+      if (version < 12) {
+        this.db.exec(`
+          CREATE TABLE document_artifact (
+            revision_id TEXT PRIMARY KEY REFERENCES document_revision(id),
+            manifest TEXT NOT NULL,
+            docx BLOB NOT NULL,
+            pdf BLOB NOT NULL
+          );
+          CREATE TABLE document_artifact_preview (
+            revision_id TEXT NOT NULL REFERENCES document_artifact(revision_id),
+            page INTEGER NOT NULL,
+            png BLOB NOT NULL,
+            PRIMARY KEY(revision_id,page)
+          );
+          INSERT INTO career_schema VALUES(12);
         `);
       }
       this.db.exec(`CREATE INDEX IF NOT EXISTS saved_discovery_sources ON job_source(id)
@@ -295,6 +314,56 @@ export class CareerStore {
       this.db
         .prepare('INSERT INTO document_revision VALUES(?,?,?,?)')
         .run(revision.id, revision.snapshotId, revision.parentId, JSON.stringify(revision));
+    });
+  }
+  documentArtifact(revisionId: string): DocumentArtifactSet | null {
+    const row = this.db
+      .prepare('SELECT manifest,docx,pdf FROM document_artifact WHERE revision_id=?')
+      .get(revisionId);
+    if (!row) return null;
+    let manifest;
+    try {
+      manifest = DocumentArtifactManifestSchema.parse(JSON.parse(String(row.manifest)));
+    } catch {
+      throw new Error('DOCUMENT_ARTIFACT_CORRUPT');
+    }
+    const previews = this.db
+      .prepare(
+        'SELECT page,png FROM document_artifact_preview WHERE revision_id=? ORDER BY page LIMIT 21',
+      )
+      .all(revisionId);
+    if (
+      previews.some((row, index) => row.page !== index + 1 || !(row.png instanceof Uint8Array)) ||
+      !(row.docx instanceof Uint8Array) ||
+      !(row.pdf instanceof Uint8Array)
+    )
+      throw new Error('DOCUMENT_ARTIFACT_CORRUPT');
+    return {
+      manifest,
+      docx: row.docx,
+      pdf: row.pdf,
+      previews: previews.map((row) => row.png as Uint8Array),
+    };
+  }
+  saveDocumentArtifact(set: DocumentArtifactSet, assertCurrent: () => void): void {
+    const manifest = DocumentArtifactManifestSchema.parse(set.manifest);
+    this.transaction(() => {
+      assertCurrent();
+      const revision = this.documentRevision(manifest.revisionId);
+      if (!revision || revision.revisionSha256 !== manifest.revisionSha256)
+        throw new Error('DOCUMENT_REVISION_NOT_FOUND');
+      if (
+        set.previews.length !== manifest.pages.length ||
+        set.docx.byteLength !== manifest.docx.bytes ||
+        set.pdf.byteLength !== manifest.pdf.bytes ||
+        set.previews.some((bytes, index) => bytes.byteLength !== manifest.pages[index]!.bytes)
+      )
+        throw new Error('DOCUMENT_ARTIFACT_CORRUPT');
+      this.db
+        .prepare('INSERT INTO document_artifact VALUES(?,?,?,?)')
+        .run(manifest.revisionId, JSON.stringify(manifest), set.docx, set.pdf);
+      const insert = this.db.prepare('INSERT INTO document_artifact_preview VALUES(?,?,?)');
+      set.previews.forEach((png, index) => insert.run(manifest.revisionId, index + 1, png));
     });
   }
   // Return the latest live revision of each custom ranking alongside unchanged built-in presets.

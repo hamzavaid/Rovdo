@@ -14,5 +14,8 @@ export default defineConfig({
   retries: 0,
   timeout: 30_000,
   reporter: 'list',
+  // The generated document previews use embedded fonts and one common visual
+  // baseline across the desktop matrix.
+  snapshotPathTemplate: '{testDir}/../fixtures/document-render-baselines/{testFilePath}/{arg}{ext}',
   use: { trace: 'off', screenshot: 'off', video: 'off' },
 });

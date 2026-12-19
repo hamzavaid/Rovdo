@@ -42,6 +42,11 @@ import {
   DocumentDraftResultSchema,
 } from '@rovdo/shared';
 import {
+  DOCUMENT_RENDER_CHANNEL,
+  DocumentRenderCommandSchema,
+  DocumentRenderResultSchema,
+} from '@rovdo/shared';
+import {
   INTELLIGENCE_CHANNEL,
   IntelligenceCommandSchema,
   IntelligenceResultSchema,
@@ -106,6 +111,12 @@ const api: DesktopApi = Object.freeze<DesktopApi>({
       DOCUMENT_DRAFT_CHANNEL,
       validated(DocumentDraftCommandSchema, input),
       DocumentDraftResultSchema,
+    ),
+  documentRender: (input) =>
+    invoke(
+      DOCUMENT_RENDER_CHANNEL,
+      validated(DocumentRenderCommandSchema, input),
+      DocumentRenderResultSchema,
     ),
   browserCommand: (input) =>
     invoke(BROWSER_CHANNEL, validated(BrowserCommandSchema, input), BrowserResultSchema),

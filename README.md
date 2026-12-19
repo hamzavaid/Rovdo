@@ -9,7 +9,7 @@
 
 Rovdo is a local-first, open-source desktop workspace for job discovery, verified candidate profiles, and optional AI-assisted chat and browser tasks.
 
-**Status: v0.3.8, pre-Phase 4 stabilization.** Job collection, filtering and deterministic qualification matching work without an AI key. Bring your own API provider or a supported installed CLI for optional model assistance. Document generation and application submission are planned. Currently testing job discovery pipeline.
+**Status: v0.3.8 development preview, Phase 4 in progress.** Job collection, filtering and deterministic qualification matching work without an AI key. Bring your own API provider or a supported installed CLI for optional model assistance. Grounded document planning and local rendering are implemented behind the desktop capability bridge. The document review/export workflow and application submission remain planned.
 
 ## Quick start
 

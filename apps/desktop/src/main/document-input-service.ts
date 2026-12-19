@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   buildApprovedApplicationContext,
+  bundledDocumentTemplate,
   CANDIDATE_POLICY_VERSION,
   REQUIREMENTS_PARSER_VERSION,
   SCORING_POLICY_VERSION,
@@ -44,14 +45,8 @@ type Review = {
 const reviewLifetimeMs = 10 * 60 * 1000;
 const digest = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex');
 
-// Phase 4.1 binds the bundled template manifests. Rendering can introduce new template versions.
-const templateSections = {
-  resume: ['identity', 'experience', 'education', 'skills', 'projects', 'certifications'],
-  'cover-letter': ['salutation', 'opening', 'qualifications', 'closing'],
-} as const;
-
 function bundledTemplate(kind: DocumentKind): Template {
-  const manifest = { id: `bundled:${kind}`, version: '1', sections: templateSections[kind] };
+  const manifest = bundledDocumentTemplate(kind);
   return { id: manifest.id, version: manifest.version, contentSha256: digest(manifest) };
 }
 

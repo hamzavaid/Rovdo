@@ -62,7 +62,7 @@ test('approves document inputs over the desktop bridge and retains the snapshot 
   // Construct the pre-Phase 4 schema in this isolated fixture while preserving seeded career data.
   const db = new DatabaseSync(dbPath);
   db.exec(
-    'DROP TABLE document_revision; DROP TABLE document_input_snapshot; DELETE FROM career_schema WHERE version >= 10',
+    'DROP TABLE document_artifact_preview; DROP TABLE document_artifact; DROP TABLE document_revision; DROP TABLE document_input_snapshot; DELETE FROM career_schema WHERE version >= 10',
   );
   db.close();
 

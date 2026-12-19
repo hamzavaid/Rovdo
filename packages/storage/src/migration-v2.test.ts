@@ -54,9 +54,10 @@ it('migrates a real v1 schema without rewriting profiles, jobs, rankings or save
       expect(check.prepare('SELECT json FROM candidate_profile').get()!.json).toBe(
         JSON.stringify(profile),
       );
-      expect(check.prepare('SELECT MAX(version) AS v FROM career_schema').get()!.v).toBe(11);
+      expect(check.prepare('SELECT MAX(version) AS v FROM career_schema').get()!.v).toBe(12);
       expect(check.prepare('SELECT count(*) AS n FROM document_input_snapshot').get()!.n).toBe(0);
       expect(check.prepare('SELECT count(*) AS n FROM document_revision').get()!.n).toBe(0);
+      expect(check.prepare('SELECT count(*) AS n FROM document_artifact').get()!.n).toBe(0);
     } finally {
       check.close();
     }

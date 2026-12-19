@@ -9,6 +9,7 @@ export { eligibilityOutcome } from './job-export';
 export * from './scorer-v2';
 export * from './application-context';
 export * from './document-plan';
+export * from './document-template';
 export * from './import-review';
 export { CANDIDATE_POLICY_VERSION, qualificationKey, qualificationsConflict } from './candidate';
 import type { CandidateProfile, EligibilityCheck, Job, JobMatch } from '@rovdo/shared';

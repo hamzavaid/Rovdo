@@ -40,7 +40,12 @@ import { DiscoveryEngine, EMPLOYERS } from '@rovdo/job-discovery';
 import { createCareerService } from './career-service';
 import { createDocumentInputService } from './document-input-service';
 import { createDocumentDraftService } from './document-draft-service';
-import { DOCUMENT_INPUT_CHANNEL, DOCUMENT_DRAFT_CHANNEL } from '@rovdo/shared';
+import { createDocumentRenderService } from './document-render-service';
+import {
+  DOCUMENT_INPUT_CHANNEL,
+  DOCUMENT_DRAFT_CHANNEL,
+  DOCUMENT_RENDER_CHANNEL,
+} from '@rovdo/shared';
 import { CareerComputeClient } from './career-compute-client';
 import { reviewShortlist } from './career-reviewer';
 import { createBrowserService } from './browser-service';
@@ -73,6 +78,7 @@ let discovery: DiscoveryEngine | null = null;
 let careerService: ReturnType<typeof createCareerService> | null = null;
 let documentInputs: ReturnType<typeof createDocumentInputService> | null = null;
 let documentDrafts: ReturnType<typeof createDocumentDraftService> | null = null;
+let documentRender: ReturnType<typeof createDocumentRenderService> | null = null;
 let intelligenceService: ReturnType<typeof createIntelligenceService> | null = null;
 let discoveryTimer: ReturnType<typeof setInterval> | null = null;
 let globalTimer: ReturnType<typeof setInterval> | null = null;
@@ -115,12 +121,14 @@ async function createWindow(): Promise<void> {
     if (mainWindow === window && event.isMainFrame) {
       documentInputs?.invalidateReviews();
       documentDrafts?.invalidate();
+      documentRender?.invalidate();
     }
   });
   window.webContents.on('render-process-gone', () => {
     if (mainWindow === window) {
       documentInputs?.invalidateReviews();
       documentDrafts?.invalidate();
+      documentRender?.invalidate();
     }
   });
   window.on('closed', () => {
@@ -133,6 +141,7 @@ async function createWindow(): Promise<void> {
     if (mainWindow === window) {
       documentInputs?.invalidateReviews();
       documentDrafts?.invalidate();
+      documentRender?.invalidate();
       mainWindow = null;
     }
   });
@@ -174,6 +183,16 @@ async function initialize(): Promise<void> {
     process.env.ROVDO_DISABLE_DOCUMENT_ASSISTANCE === '1' ? undefined : { settings: store, vault },
     Date.now,
     process.env.ROVDO_DISABLE_DOCUMENT_DRAFTS !== '1',
+  );
+  documentRender = createDocumentRenderService(careerStore, documentInputs, {
+    enabled: process.env.ROVDO_DISABLE_DOCUMENT_RENDER !== '1',
+  });
+  ipcMain.handle(DOCUMENT_RENDER_CHANNEL, (event, payload: unknown) =>
+    documentRender!.command(payload, {
+      url: event.senderFrame?.url ?? '',
+      isMainFrame: event.senderFrame === event.sender.mainFrame,
+      ownsWindow: !shutdownStarted && !!mainWindow && event.sender === mainWindow.webContents,
+    }),
   );
   ipcMain.handle(DOCUMENT_DRAFT_CHANNEL, (event, payload: unknown) =>
     documentDrafts!.command(payload, {
@@ -458,6 +477,7 @@ app.on('before-quit', (event) => {
     directoryInstall,
     service?.shutdown(),
     documentDrafts?.shutdown(),
+    documentRender?.shutdown(),
     browserService?.runtime.shutdown(),
     discovery?.shutdown(),
     careerService?.shutdown(),
