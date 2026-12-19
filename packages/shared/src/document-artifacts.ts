@@ -58,13 +58,38 @@ export type DocumentArtifactSet = {
   pdf: Uint8Array;
   previews: Uint8Array[];
 };
+export const DocumentApprovalSchema = z.strictObject({
+  id: z.uuid(),
+  revisionId: z.uuid(),
+  revisionSha256: sha256,
+  manifestSha256: sha256,
+  docxSha256: sha256,
+  pdfSha256: sha256,
+  approvedAt: z.iso.datetime(),
+});
+export type DocumentApproval = z.infer<typeof DocumentApprovalSchema>;
+export const DocumentExportFormatSchema = z.enum(['docx', 'pdf']);
 export const DocumentRenderCommandSchema = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('status') }),
+  z.strictObject({
+    op: z.literal('history'),
+    jobId: ApprovedApplicationContextSchema.shape.job.shape.id,
+  }),
+  z.strictObject({ op: z.literal('context'), revisionId: z.uuid() }),
   z.strictObject({ op: z.literal('render'), revisionId: z.uuid() }),
   z.strictObject({ op: z.literal('get'), revisionId: z.uuid() }),
   z.strictObject({
     op: z.literal('preview'),
     revisionId: z.uuid(),
     page: z.number().int().min(1).max(20),
+  }),
+  z.strictObject({ op: z.literal('approve'), revisionId: z.uuid(), manifestSha256: sha256 }),
+  z.strictObject({ op: z.literal('approval'), revisionId: z.uuid() }),
+  z.strictObject({
+    op: z.literal('export'),
+    revisionId: z.uuid(),
+    approvalId: z.uuid(),
+    format: DocumentExportFormatSchema,
   }),
   z.strictObject({ op: z.literal('cancel') }),
 ]);
@@ -79,6 +104,9 @@ export const DocumentRenderErrorSchema = z.enum([
   'DOCUMENT_ARTIFACT_NOT_FOUND',
   'DOCUMENT_ARTIFACT_CORRUPT',
   'DOCUMENT_RENDER_DISABLED',
+  'DOCUMENT_EXPORT_DISABLED',
+  'DOCUMENT_EXPORT_FAILED',
+  'DOCUMENT_EXPORT_AUDIT_PENDING',
   'DOCUMENT_RENDER_CANCELED',
   'DOCUMENT_RENDER_TIMEOUT',
   'DOCUMENT_ENGINE_UNAVAILABLE',
@@ -93,6 +121,25 @@ export const DocumentRenderErrorSchema = z.enum([
 ]);
 export const DocumentRenderResultSchema = z.union([
   z.strictObject({ ok: z.literal(false), code: DocumentRenderErrorSchema }),
+  z.strictObject({ ok: z.literal(true), kind: z.literal('status'), enabled: z.boolean() }),
+  z.strictObject({
+    ok: z.literal(true),
+    kind: z.literal('history'),
+    revisions: z
+      .array(
+        z.strictObject({
+          id: z.uuid(),
+          kind: z.enum(['resume', 'cover-letter']),
+          createdAt: z.iso.datetime(),
+        }),
+      )
+      .max(500),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    kind: z.literal('context'),
+    context: ApprovedApplicationContextSchema,
+  }),
   z.strictObject({
     ok: z.literal(true),
     kind: z.literal('artifact'),
@@ -109,6 +156,18 @@ export const DocumentRenderResultSchema = z.union([
       .string()
       .min(1)
       .max(Math.ceil((1024 * 1024) / 3) * 4),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    kind: z.literal('approval'),
+    approval: DocumentApprovalSchema.nullable(),
+    stale: z.boolean(),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
+    kind: z.literal('exported'),
+    format: DocumentExportFormatSchema,
+    sha256,
   }),
   z.strictObject({ ok: z.literal(true), kind: z.literal('canceled') }),
 ]);

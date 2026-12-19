@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import {
   buildApprovedApplicationContext,
@@ -10,7 +12,12 @@ import {
   DOCUMENT_PDFJS_VERSION,
 } from '@rovdo/career';
 import { contentHash, sha256Text } from '@rovdo/shared';
-import type { DocumentArtifactSet, DocumentInputSnapshot, DocumentRevision } from '@rovdo/shared';
+import type {
+  DocumentApproval,
+  DocumentArtifactSet,
+  DocumentInputSnapshot,
+  DocumentRevision,
+} from '@rovdo/shared';
 import { sampleCandidate, sampleJob } from '../../../../tests/fixtures/ranking-v2';
 import { pdfFixture } from '../../../../tests/fixtures/profile-files';
 import { documentParagraphs, encodeDocumentDocx, paginateDocument } from './document-docx';
@@ -80,7 +87,17 @@ async function fixture() {
   ]);
   const artifacts = new Map<string, DocumentArtifactSet>();
   const state = { fresh: true };
+  const approvals = new Map<string, DocumentApproval>();
   const store = {
+    documentJobHistory: () => [],
+    documentApproval: (id: string) => approvals.get(id) ?? null,
+    saveDocumentApproval: (approval: DocumentApproval, guard: () => void) => {
+      guard();
+      approvals.set(approval.revisionId, approval);
+      return approval;
+    },
+    recordDocumentExport: vi.fn(() => randomUUID()),
+    finishDocumentExport: vi.fn(),
     documentInputSnapshot: (id: string) => (id === snapshot.id ? snapshot : null),
     documentRevision: (id: string) => revisions.get(id) ?? null,
     documentArtifact: (id: string) => artifacts.get(id) ?? null,
@@ -266,4 +283,78 @@ it('blocks oversized or mismatched worker results and supports read-only rollbac
   });
   expect(await readOnly.command({ op: 'get', revisionId: f.first.id }, sender)).toEqual(previous);
   expect(f.artifacts.size).toBe(1);
+});
+
+it('requires explicit approval of the exact rendered manifest before export', async () => {
+  const f = await fixture();
+  const published = await f.publish(f.first.id);
+  expect(
+    await f.service.command(
+      { op: 'approve', revisionId: f.first.id, manifestSha256: '0'.repeat(64) },
+      sender,
+    ),
+  ).toEqual({ ok: false, code: 'DOCUMENT_REVIEW_REQUIRED' });
+  expect(
+    await f.service.command(
+      { op: 'approve', revisionId: f.first.id, manifestSha256: published.manifest.manifestSha256 },
+      sender,
+    ),
+  ).toMatchObject({ ok: true, kind: 'approval' });
+});
+
+it('exports only approved bytes, handles cancellation and rechecks freshness after the dialog', async () => {
+  const f = await fixture();
+  const artifact = await f.publish(f.first.id);
+  const dir = mkdtempSync(join(tmpdir(), 'rovdo-export-'));
+  const target = join(dir, 'application.pdf');
+  writeFileSync(target, 'previous');
+  try {
+    const saveDialog = vi.fn(async (): Promise<string | null> => target);
+    const service = createDocumentRenderService(f.store, f.inputs, { assetDir, saveDialog });
+    const approve = await service.command(
+      { op: 'approve', revisionId: f.first.id, manifestSha256: artifact.manifest.manifestSha256 },
+      sender,
+    );
+    if (!approve.ok || approve.kind !== 'approval' || !approve.approval)
+      throw Error('approval failed');
+    const command = {
+      op: 'export',
+      revisionId: f.first.id,
+      approvalId: approve.approval.id,
+      format: 'pdf',
+    };
+    expect(await service.command({ ...command, approvalId: randomUUID() }, sender)).toEqual({
+      ok: false,
+      code: 'DOCUMENT_REVIEW_REQUIRED',
+    });
+    expect(saveDialog).not.toHaveBeenCalled();
+    saveDialog.mockResolvedValueOnce(null);
+    expect(await service.command(command, sender)).toEqual({ ok: true, kind: 'canceled' });
+    saveDialog.mockImplementationOnce(async () => {
+      expect(await service.command(command, sender)).toEqual({ ok: false, code: 'BUSY' });
+      f.state.fresh = false;
+      return target;
+    });
+    expect(await service.command(command, sender)).toEqual({
+      ok: false,
+      code: 'DOCUMENT_INPUTS_STALE',
+    });
+    expect(readFileSync(target, 'utf8')).toBe('previous');
+    f.state.fresh = true;
+    expect(await service.command(command, sender)).toMatchObject({
+      ok: true,
+      kind: 'exported',
+      sha256: artifact.manifest.pdf.sha256,
+    });
+    expect(sha(readFileSync(target))).toBe(artifact.manifest.pdf.sha256);
+    expect(f.store.recordDocumentExport).toHaveBeenCalledTimes(1);
+    expect(f.store.finishDocumentExport).toHaveBeenCalledWith(expect.any(String), 'saved');
+    await f.publish(f.second.id);
+    expect(await service.command({ ...command, revisionId: f.second.id }, sender)).toEqual({
+      ok: false,
+      code: 'DOCUMENT_REVIEW_REQUIRED',
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -74,7 +74,7 @@ it('migrates retained v11 revisions and atomically rolls back interrupted artifa
     // Only the synthetic fixture is downgraded; retain the actual v11 revision rows.
     const db = new DatabaseSync(path);
     db.exec(
-      'DROP TABLE document_artifact_preview; DROP TABLE document_artifact; DELETE FROM career_schema WHERE version=12',
+      'DROP TABLE document_export_event; DROP TABLE document_approval; DROP TABLE document_artifact_preview; DROP TABLE document_artifact; DELETE FROM career_schema WHERE version>=12',
     );
     db.close();
     store = new CareerStore(path);
@@ -136,9 +136,43 @@ it('migrates retained v11 revisions and atomically rolls back interrupted artifa
     retry.exec('DROP TRIGGER fail_preview');
     retry.close();
     store.saveDocumentArtifact(pending, () => {});
+    const approval = {
+      id: randomUUID(),
+      revisionId: first.id,
+      revisionSha256: first.revisionSha256,
+      manifestSha256: previous.manifest.manifestSha256,
+      docxSha256: previous.manifest.docx.sha256,
+      pdfSha256: previous.manifest.pdf.sha256,
+      approvedAt: root.createdAt,
+    };
+    expect(store.saveDocumentApproval(approval, () => {})).toEqual(approval);
+    expect(store.documentApproval(second.id)).toBeNull();
+    expect(() =>
+      store!.saveDocumentApproval({ ...approval, docxSha256: '0'.repeat(64) }, () => {}),
+    ).toThrow('DOCUMENT_REVIEW_REQUIRED');
+    const exportId = store.recordDocumentExport(approval, 'pdf', root.createdAt);
+    store.finishDocumentExport(exportId, 'saved');
+    const pendingExportId = store.recordDocumentExport(approval, 'docx', root.createdAt);
     store.close();
     store = undefined;
     store = new CareerStore(path);
+    expect(store.documentApproval(first.id)).toEqual(approval);
+    const audit = new DatabaseSync(path);
+    try {
+      expect(
+        audit.prepare('SELECT status FROM document_export_event WHERE id=?').get(exportId)?.status,
+      ).toBe('saved');
+      expect(
+        audit.prepare('SELECT status FROM document_export_event WHERE id=?').get(pendingExportId)
+          ?.status,
+      ).toBe('pending');
+    } finally {
+      audit.close();
+    }
+    expect(store.documentJobHistory(snapshot.selectedJobId).map((r) => r.id)).toEqual([
+      second.id,
+      first.id,
+    ]);
     for (const set of [previous, pending]) {
       const persisted = store.documentArtifact(set.manifest.revisionId)!;
       expect(persisted.manifest).toEqual(set.manifest);

@@ -73,12 +73,12 @@ These additions preserve existing profile/job/history data, immutable ranking pr
 
 ## v0.4.0 — Application Documents (Phase 4)
 
-Status: Phases 4.1–4.4 implemented in the development branch. The document workflow UI, explicit approval and local export remain Phase 4.5 work.
+Status: Phases 4.1 through 4.5 implemented in the development working tree. Windows release checks passed. Phase 4.5 hosted CI and other-platform verification remain pending.
 
 - [x] **Grounded edits:** Deterministic and optional consented model-assisted field selection for resume and cover-letter revisions, from explicitly approved candidate evidence.
 - [x] **Versioned artifacts:** Immutable revisions bind profile, job, ranking, template and optional model metadata. Complete rendered artifact sets preserve content hashes.
 - [x] **DOCX/PDF rendering:** Bundled templates, bounded local conversion, PDF-derived previews and layout verification through the desktop capability bridge.
-- [ ] **Review and audit:** Show claim/evidence links and document diffs; flag unsupported claims and require explicit document approval.
+- [x] **Review and audit:** Show claim/evidence links and revision changes, omitted claims, page previews, exact revision approval and local export.
 
 **Phase exit gate:** No unsupported claim in a controlled 30-case corpus, with tests for stale inputs, unverified facts, invented credentials/dates/numbers, missing evidence and malicious posting instructions. Document approval does not grant upload or submission permission.
 

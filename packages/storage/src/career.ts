@@ -18,6 +18,7 @@ import {
   DocumentInputSnapshotSchema,
   DocumentRevisionSchema,
   DocumentArtifactManifestSchema,
+  DocumentApprovalSchema,
   JobMatchSchema,
   JobSchema,
   SourceConfigSchema,
@@ -31,6 +32,7 @@ import type {
   DocumentInputSnapshot,
   DocumentRevision,
   DocumentArtifactSet,
+  DocumentApproval,
   Job,
   JobMatch,
   ProfileFact,
@@ -120,7 +122,7 @@ export class CareerStore {
       const version = Number(
         this.db.prepare('SELECT COALESCE(MAX(version),0) AS n FROM career_schema').get()!.n,
       );
-      if (version > 12) throw new Error('DATABASE_TOO_NEW');
+      if (version > 13) throw new Error('DATABASE_TOO_NEW');
       if (!version) {
         this.db.exec(`
         CREATE TABLE candidate_profile (version INTEGER PRIMARY KEY, json TEXT NOT NULL);
@@ -181,7 +183,7 @@ export class CareerStore {
       const version = Number(
         this.db.prepare('SELECT COALESCE(MAX(version),0) AS n FROM career_schema').get()!.n,
       );
-      if (version > 12) throw new Error('DATABASE_TOO_NEW');
+      if (version > 13) throw new Error('DATABASE_TOO_NEW');
       this.db.exec(`
       CREATE TABLE IF NOT EXISTS starter_directory_release(release TEXT PRIMARY KEY, hash TEXT NOT NULL, after_id TEXT NOT NULL, complete INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS starter_employer(id TEXT PRIMARY KEY, release TEXT NOT NULL, json TEXT NOT NULL);
@@ -224,6 +226,23 @@ export class CareerStore {
             PRIMARY KEY(revision_id,page)
           );
           INSERT INTO career_schema VALUES(12);
+        `);
+      }
+      if (version < 13) {
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS document_approval (
+            revision_id TEXT PRIMARY KEY REFERENCES document_artifact(revision_id),
+            json TEXT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS document_export_event (
+            id TEXT PRIMARY KEY,
+            revision_id TEXT NOT NULL REFERENCES document_approval(revision_id),
+            format TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('pending','saved','failed'))
+          );
+          INSERT INTO career_schema VALUES(13);
         `);
       }
       this.db.exec(`CREATE INDEX IF NOT EXISTS saved_discovery_sources ON job_source(id)
@@ -365,6 +384,83 @@ export class CareerStore {
       const insert = this.db.prepare('INSERT INTO document_artifact_preview VALUES(?,?,?)');
       set.previews.forEach((png, index) => insert.run(manifest.revisionId, index + 1, png));
     });
+  }
+  documentJobHistory(jobId: string) {
+    const canonicalId = this.resolveJobId(jobId);
+    return this.db
+      .prepare(
+        `
+      SELECT r.json FROM document_revision r JOIN document_input_snapshot s ON s.id=r.snapshot_id
+      WHERE json_extract(s.json,'$.selectedJobId')=?
+        OR json_extract(s.json,'$.selectedJobId') IN (SELECT alias FROM job_identity_alias WHERE job_id=?)
+      ORDER BY r.rowid DESC LIMIT 500
+    `,
+      )
+      .all(canonicalId, canonicalId)
+      .map((row) => {
+        const revision = DocumentRevisionSchema.parse(JSON.parse(String(row.json)));
+        return { id: revision.id, kind: revision.plan.kind, createdAt: revision.createdAt };
+      });
+  }
+  documentApproval(revisionId: string): DocumentApproval | null {
+    const row = this.db
+      .prepare('SELECT json FROM document_approval WHERE revision_id=?')
+      .get(revisionId);
+    return row ? DocumentApprovalSchema.parse(JSON.parse(String(row.json))) : null;
+  }
+  saveDocumentApproval(input: DocumentApproval, assertCurrent: () => void): DocumentApproval {
+    const approval = DocumentApprovalSchema.parse(input);
+    return this.transaction(() => {
+      assertCurrent();
+      const revision = this.documentRevision(approval.revisionId);
+      const artifact = this.documentArtifact(approval.revisionId);
+      if (
+        !revision ||
+        !artifact ||
+        revision.revisionSha256 !== approval.revisionSha256 ||
+        artifact.manifest.manifestSha256 !== approval.manifestSha256 ||
+        artifact.manifest.docx.sha256 !== approval.docxSha256 ||
+        artifact.manifest.pdf.sha256 !== approval.pdfSha256
+      )
+        throw new Error('DOCUMENT_REVIEW_REQUIRED');
+      const previous = this.documentApproval(approval.revisionId);
+      if (previous) {
+        if (
+          previous.revisionSha256 !== approval.revisionSha256 ||
+          previous.manifestSha256 !== approval.manifestSha256 ||
+          previous.docxSha256 !== approval.docxSha256 ||
+          previous.pdfSha256 !== approval.pdfSha256
+        )
+          throw new Error('DOCUMENT_REVIEW_REQUIRED');
+        return previous;
+      }
+      this.db
+        .prepare('INSERT INTO document_approval VALUES(?,?)')
+        .run(approval.revisionId, JSON.stringify(approval));
+      return approval;
+    });
+  }
+  recordDocumentExport(
+    approval: DocumentApproval,
+    format: 'docx' | 'pdf',
+    createdAt: string,
+  ): string {
+    const id = randomUUID();
+    this.db
+      .prepare("INSERT INTO document_export_event VALUES(?,?,?,?,?,'pending')")
+      .run(
+        id,
+        approval.revisionId,
+        format,
+        format === 'docx' ? approval.docxSha256 : approval.pdfSha256,
+        createdAt,
+      );
+    return id;
+  }
+  finishDocumentExport(id: string, status: 'saved' | 'failed'): void {
+    this.db
+      .prepare("UPDATE document_export_event SET status=? WHERE id=? AND status='pending'")
+      .run(status, id);
   }
   // Return the latest live revision of each custom ranking alongside unchanged built-in presets.
   rankings(): RankingProfile[] {

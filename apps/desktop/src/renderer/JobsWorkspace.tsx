@@ -5,10 +5,12 @@ import type {
   CareerViewSchema,
   DiscoveryStatus,
   JobSearch,
+  Job,
   SettingsView,
 } from '@rovdo/shared';
 import type { z } from 'zod';
 import { JobCard } from './JobCard';
+import { DocumentWorkspace } from './DocumentWorkspace';
 import { JobsFilters } from './JobsFilters';
 import { CompaniesWorkspace, Pager, PipelineActivity } from './JobsCollection';
 import { JobsScope } from './JobsScope';
@@ -43,6 +45,16 @@ export function JobsWorkspace({
     [name, setName] = useState(''),
     [exportStatus, setExportStatus] = useState(''),
     [review, setReview] = useState('');
+  const [documentJob, setDocumentJob] = useState<Job>();
+  const [documentsEnabled, setDocumentsEnabled] = useState(false);
+  useEffect(() => {
+    void window.rovdo
+      ?.documentRender?.({ op: 'status' })
+      .then((result) => {
+        if (result.ok && result.kind === 'status') setDocumentsEnabled(result.enabled);
+      })
+      .catch(() => undefined);
+  }, []);
   const { pending: busy, run } = useActionState();
   const search = page === 'saved' ? saved : find;
   const ref = useRef({ search, page, active: false, loaded: false });
@@ -602,6 +614,7 @@ export function JobsWorkspace({
                       compareId="builtin:technical-balanced"
                       command={command}
                       onReview={() => setReview(job.id)}
+                      {...(documentsEnabled ? { onDocuments: () => setDocumentJob(job) } : {})}
                       busy={busy}
                     />
                   ))}
@@ -705,6 +718,15 @@ export function JobsWorkspace({
             </button>
           )}
         </ProfileDialog>
+      )}
+      {documentJob && view && (
+        <DocumentWorkspace
+          job={documentJob}
+          profile={view.profile}
+          rankings={view.rankingProfiles}
+          rankingId={search.rankingId ?? view.rankingProfiles[0]?.id ?? ''}
+          onClose={() => setDocumentJob(undefined)}
+        />
       )}
       {review && view && (
         <JobReview

@@ -17,6 +17,7 @@ export function JobCard({
   compareId,
   command,
   onReview,
+  onDocuments,
   busy,
 }: {
   job: Job;
@@ -29,6 +30,7 @@ export function JobCard({
   compareId: string;
   command: (c: CareerCommand, onSuccess?: () => void) => Promise<void>;
   onReview: () => void;
+  onDocuments?: () => void;
   busy: boolean;
 }) {
   const url = job.canonicalUrl;
@@ -142,6 +144,7 @@ export function JobCard({
             View posting unavailable
           </button>
         )}
+        {onDocuments && <button onClick={onDocuments}>Application documents</button>}
         <span className="action-spacer" />
         <button
           className="save-job-button"

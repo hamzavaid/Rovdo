@@ -186,6 +186,16 @@ async function initialize(): Promise<void> {
   );
   documentRender = createDocumentRenderService(careerStore, documentInputs, {
     enabled: process.env.ROVDO_DISABLE_DOCUMENT_RENDER !== '1',
+    reviewEnabled: process.env.ROVDO_DISABLE_DOCUMENT_EXPORT !== '1',
+    saveDialog: async (format) => {
+      if (!mainWindow) return null;
+      const result = await dialog.showSaveDialog(mainWindow, {
+        title: 'Save approved document',
+        defaultPath: 'application.' + format,
+        filters: [{ name: format.toUpperCase(), extensions: [format] }],
+      });
+      return result.canceled ? null : (result.filePath ?? null);
+    },
   });
   ipcMain.handle(DOCUMENT_RENDER_CHANNEL, (event, payload: unknown) =>
     documentRender!.command(payload, {

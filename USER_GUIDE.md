@@ -230,7 +230,11 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting and [CONTRIBUTING.md]
 
 Technical ranking uses only verified, supported qualifications. Additional supporting sources cannot lower an existing qualification's confidence; extraction confidence, optional source reliability, and user verification are distinct. Verified contradictions exclude a claim until resolved. Legacy and structured qualifications are reconciled through a non-destructive compatibility view; original profile versions, saved jobs and ranking presets remain intact.
 
-The local `ApprovedApplicationContext` contract prepares Phase 4 with an explicitly selected job, approved candidate claims and evidence, parsed requirements, ranking configuration, template reference and version/content hashes. `buildApprovedApplicationContext` creates a reproducible snapshot; `validateApprovedApplicationContext` checks its schemas and SHA-256 bindings. Hashes provide integrity checks, not authorization signatures. This release does not generate documents or submit applications.
+Open **Application documents** on a job card to create a resume or cover letter. Select candidate facts and qualifications, review omitted claims and evidence, then confirm the input snapshot. Review the generated sections, follow evidence citations, and select the grounded claims to retain. Saving edits creates a new immutable revision.
+
+Render the revision and inspect its PDF-derived pages before approving the exact DOCX and PDF. Export either format through the native save dialog. Saved revisions and their approvals can be reopened from the job's document history after restart. Changed candidate, posting, ranking or template inputs require fresh approval before rendering or exporting. Historical documents remain available for review. Document approvals authorize local export only.
+
+The local `ApprovedApplicationContext` contract binds the selected job, candidate claims, parsed requirements, ranking configuration and template. SHA-256 bindings establish content integrity. Document generation uses bundled local templates and can run without model credentials.
 
 New snapshots also bind a versioned deterministic decision, including unresolved eligibility and assessment completeness. Long fact references use full-ID SHA-256 bindings. Historical v1 snapshots remain readable; their hashes describe their captured content and do not establish current approval after evidence, job identity or ranking changes.
 

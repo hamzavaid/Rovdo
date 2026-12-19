@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { BUILTIN_RANKINGS } from '@rovdo/career';
@@ -63,6 +63,7 @@ test('renders both bundled templates, compares PDF previews, and retains complet
     ),
     fact('unsupported', 'project', 'Unsupported glyph 漢字'),
   ];
+  store.saveCollectionScope({ version: 1, countries: ['US'], origin: 'user' });
   store.saveProfile(profile);
   store.saveSource(source);
   const jobs = new AtsAdapter(source).normalize({
@@ -163,6 +164,60 @@ test('renders both bundled templates, compares PDF previews, and retains complet
       ).toEqual(result);
       artifacts.push({ revision, manifest });
     }
+    // Exercise the user-facing review of both rendered templates and the native save capability.
+    await page.getByRole('button', { name: 'Jobs', exact: true }).click();
+    await page.getByLabel('Search Jobs').fill('TypeScript');
+    await page.getByRole('button', { name: 'Application documents', exact: true }).click();
+    const workspace = page.getByRole('dialog', { name: /Application documents/ });
+    for (const { revision, manifest } of artifacts) {
+      await workspace.getByLabel('Saved revisions').selectOption(revision.id);
+      await expect(workspace.getByRole('img', { name: 'Rendered page 1' })).toBeVisible();
+      for (let number = 2; number <= manifest.pages.length; number++) {
+        await workspace.getByRole('button', { name: 'Next page' }).click();
+        await expect(workspace.getByRole('img', { name: `Rendered page ${number}` })).toBeVisible();
+      }
+      await workspace.getByRole('button', { name: 'Approve exact rendered revision' }).click();
+      await expect(workspace.getByText(/Approved revision/)).toBeVisible();
+      for (const format of ['docx', 'pdf'] as const) {
+        const file = test.info().outputPath(`${revision.plan.kind}.${format}`);
+        await app.evaluate(({ dialog }, path) => {
+          dialog.showSaveDialog = async () => ({ canceled: false, filePath: path });
+        }, file);
+        await workspace.getByRole('button', { name: 'Export ' + format.toUpperCase() }).click();
+        await expect(workspace.getByText('Document saved locally.')).toBeVisible();
+        expect(digest(await readFile(file))).toBe(manifest[format].sha256);
+      }
+    }
+    await workspace.getByRole('button', { name: 'Start new document' }).click();
+    await workspace.getByLabel('Document kind').selectOption('cover-letter');
+    await workspace.getByLabel('Ranking configuration').selectOption(BUILTIN_RANKINGS[1]!.id);
+    await workspace.getByRole('checkbox', { name: /^name:/ }).check();
+    await workspace.getByRole('checkbox', { name: /^skill: TypeScript/ }).check();
+    await workspace.getByRole('button', { name: 'Review selected evidence' }).click();
+    await expect(workspace.getByRole('heading', { name: 'Approved input preview' })).toBeVisible();
+    await workspace.getByRole('button', { name: 'Confirm evidence and create draft' }).click();
+    await expect(workspace.getByRole('heading', { name: 'Cover letter revision' })).toBeVisible();
+    await workspace
+      .getByRole('button', { name: /^Evidence / })
+      .first()
+      .focus();
+    await page.keyboard.press('Enter');
+    await expect(workspace.getByRole('region', { name: 'Selected evidence' })).toBeFocused();
+    await workspace.getByRole('button', { name: 'Render document' }).click();
+    await expect(workspace.getByRole('img', { name: 'Rendered page 1' })).toBeVisible();
+    await workspace.getByRole('button', { name: 'Approve exact rendered revision' }).click();
+    await expect(workspace.getByText(/Approved revision/)).toBeVisible();
+    const selections = workspace
+      .getByRole('group', { name: 'Edit included claims' })
+      .getByRole('checkbox', { checked: true });
+    await selections.last().uncheck();
+    await workspace.getByRole('button', { name: 'Save edited revision' }).click();
+    await expect(workspace.getByText(/Removed:/)).toBeVisible();
+    await expect(workspace.getByRole('button', { name: 'Export PDF' })).toHaveCount(0);
+    await workspace.getByRole('button', { name: 'Close documents' }).click();
+    await expect(
+      page.getByRole('button', { name: 'Application documents', exact: true }),
+    ).toBeFocused();
     const unsupported = await draft('resume', ['unsupported']);
     expect(
       await page.evaluate(
@@ -185,11 +240,51 @@ test('renders both bundled templates, compares PDF previews, and retains complet
   } finally {
     await app.close();
   }
+  app = await launch();
+  try {
+    const page = await app.firstWindow();
+    await expect(page.getByText('Desktop connected', { exact: true })).toBeVisible();
+    for (const { revision, manifest } of artifacts) {
+      const approved = await page.evaluate(
+        (revisionId) => window.rovdo!.documentRender({ op: 'approval', revisionId }),
+        revision.id,
+      );
+      if (!approved.ok || approved.kind !== 'approval' || !approved.approval)
+        throw Error(JSON.stringify(approved));
+      expect(approved.stale).toBe(false);
+      for (const format of ['docx', 'pdf'] as const) {
+        const path = test.info().outputPath(`restarted-${revision.plan.kind}.${format}`);
+        await app.evaluate(({ dialog }, file) => {
+          dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
+        }, path);
+        const exported = await page.evaluate((command) => window.rovdo!.documentRender(command), {
+          op: 'export' as const,
+          revisionId: revision.id,
+          approvalId: approved.approval.id,
+          format,
+        });
+        expect(exported).toEqual({
+          ok: true,
+          kind: 'exported',
+          format,
+          sha256: manifest[format].sha256,
+        });
+        expect(digest(await readFile(path))).toBe(manifest[format].sha256);
+      }
+    }
+  } finally {
+    await app.close();
+  }
   const reopened = new CareerStore(dbPath);
   try {
     for (const { revision, manifest } of artifacts) {
       const set = reopened.documentArtifact(revision.id)!;
       expect(set.manifest).toEqual(manifest);
+      expect(reopened.documentApproval(revision.id)).toMatchObject({
+        manifestSha256: manifest.manifestSha256,
+        docxSha256: manifest.docx.sha256,
+        pdfSha256: manifest.pdf.sha256,
+      });
       expect(digest(set.docx)).toBe(manifest.docx.sha256);
       expect(digest(set.pdf)).toBe(manifest.pdf.sha256);
       const xml = zipEntries(Buffer.from(set.docx)).get('word/document.xml')!.toString();
@@ -226,6 +321,21 @@ test('renders both bundled templates, compares PDF previews, and retains complet
           revision.id,
         ),
       ).toEqual({ ok: true, kind: 'artifact', manifest, stale: true });
+      const approval = await page.evaluate(
+        (revisionId) => window.rovdo!.documentRender({ op: 'approval', revisionId }),
+        revision.id,
+      );
+      expect(approval).toMatchObject({ ok: true, kind: 'approval', stale: true });
+      if (!approval.ok || approval.kind !== 'approval' || !approval.approval)
+        throw Error(JSON.stringify(approval));
+      expect(
+        await page.evaluate((command) => window.rovdo!.documentRender(command), {
+          op: 'export' as const,
+          revisionId: revision.id,
+          approvalId: approval.approval.id,
+          format: 'pdf' as const,
+        }),
+      ).toEqual({ ok: false, code: 'DOCUMENT_INPUTS_STALE' });
       const preview = await page.evaluate(
         (revisionId) => window.rovdo!.documentRender({ op: 'preview', revisionId, page: 1 }),
         revision.id,
