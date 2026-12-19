@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { BUILTIN_RANKINGS } from '@rovdo/career';
@@ -146,7 +146,14 @@ test('renders both bundled templates, compares PDF previews, and retains complet
         expect([descriptor.width, descriptor.height]).toEqual([612, 792]);
         const png = Buffer.from(preview.pngBase64, 'base64');
         expect(digest(png)).toBe(descriptor.sha256);
-        expect(png).toMatchSnapshot(`${kind}-${descriptor.page}.png`, { maxDiffPixelRatio: 0.01 });
+        // Only this synthetic fixture's PNG is saved for platform visual diagnostics.
+        await writeFile(
+          test.info().outputPath(`document-preview-${kind}-${descriptor.page}.png`),
+          png,
+        );
+        expect
+          .soft(png)
+          .toMatchSnapshot(`${kind}-${descriptor.page}.png`, { maxDiffPixelRatio: 0.01 });
       }
       expect(
         await page.evaluate(

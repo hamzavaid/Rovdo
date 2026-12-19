@@ -68,6 +68,15 @@ jobs:
       - name: Electron and native vault (Windows and macOS)
         if: runner.os != 'Linux'
         run: npm run test:e2e
+      # Only the named synthetic document-preview fixture PNGs are eligible.
+      - name: Save failed document visual diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: document-visual-${{ matrix.os }}
+          path: test-results/document-render-*/document-preview-*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Dependency audit
         run: npm audit --audit-level=high
       # Private implementation records must never enter the public repository.

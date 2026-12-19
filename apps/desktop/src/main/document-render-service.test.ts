@@ -108,7 +108,7 @@ async function fixture() {
   const docx = encodeDocumentDocx(layout, fonts);
   const pdf = pdfFixture(['Skills', 'TypeScript']);
   const png = readFileSync(
-    'tests/fixtures/document-render-baselines/document-render.spec.ts/cover-letter-1.png',
+    'tests/fixtures/document-render-baselines/document-render.spec.ts/win32/cover-letter-1.png',
   );
   const output: RenderedDocument = {
     docx,

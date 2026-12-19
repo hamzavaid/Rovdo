@@ -86,7 +86,7 @@ it('migrates retained v11 revisions and atomically rolls back interrupted artifa
     const docx = zipFixture({ 'word/document.xml': '<w:document><w:p>fixture</w:p></w:document>' });
     const pdf = pdfFixture(['fixture']);
     const png = readFileSync(
-      'tests/fixtures/document-render-baselines/document-render.spec.ts/cover-letter-1.png',
+      'tests/fixtures/document-render-baselines/document-render.spec.ts/win32/cover-letter-1.png',
     );
     async function artifact(revision: DocumentRevision): Promise<DocumentArtifactSet> {
       const body = {
