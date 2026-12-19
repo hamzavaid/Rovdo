@@ -17,6 +17,8 @@ The Windows Node 24.11.1 fixture generated a two-page resume and a one-page cove
 
 The local `npm run check` exited 0 with 895 unit/integration passes, eight skips, 27 desktop acceptance passes and one opt-in skip. The focused real v11-to-v12 migration test was added and passed separately, including rollback of a failed second preview insert and successful retry. The dependency audit reported zero vulnerabilities. The final document review/approval/export flow and the release-level zero-unsupported-claims measurement in actual approvable/exportable output remain Phase 4.5 work. [Rendering ticket #13](https://github.com/hamzavaid/Rovdo/issues/13)
 
+[Hosted run 51](https://github.com/hamzavaid/Rovdo/actions/runs/50420425157) failed the clean install on all three platforms because the workspace-scoped dependency installation had removed the existing optional `undici@7.30.5` lock entry. Restoring its previous pinned resolution fixed a real root `npm ci` on Windows with Node 24.11.1 and npm 11.6.2. The clean-tree audit reported zero vulnerabilities, 28 focused rendering, storage and provider-network tests passed, and a new build passed both compiled desktop isolation and rendering acceptance scenarios.
+
 ## Phase 4.3 grounded revisions (2026-12-19)
 
 The versioned planner selects and orders approved field assertions, rejects altered wording, values and citations, and omits bindings with empty excerpts. Main checks snapshot freshness at revision publication. Immutable revision rows retain their parent and content digests. The no-key planner, manual edits and consent-bound provider suggestions use the same field selection validation. The document workflow has no review/export interface until Phase 4.5.
